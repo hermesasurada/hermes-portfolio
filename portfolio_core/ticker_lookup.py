@@ -96,6 +96,9 @@ def normalize_lookup_ticker(value: str) -> str:
     return resolve_kr_suffix(ticker) if re.fullmatch(r"\d{6}", ticker) else ticker
 
 
+# 유럽 거래소(.PA·.DE 밖 — 런던·밀라노·마드리드·스톡홀름·오슬로·빈·스위스 등, 2026-11-29 사용자 지시)
+_EUROPE_SUFFIXES = (".PA", ".DE", ".L", ".MI", ".MC", ".ST", ".OL", ".VI", ".SW", ".AS", ".BR", ".CO", ".HE",
+                    ".IR", ".LS", ".WA")
 # 홍콩·대만·중국 거래소(2026-11-29 사용자 지시 — 그 전엔 아래 규칙에 없어 전부 US로 저장됐다)
 _ASIA_SUFFIX_REGION = ((".HK", "HK"), (".TWO", "TW"), (".TW", "TW"), (".SS", "CN"), (".SZ", "CN"))
 
@@ -103,7 +106,7 @@ _ASIA_SUFFIX_REGION = ((".HK", "HK"), (".TWO", "TW"), (".TW", "TW"), (".SS", "CN
 def ticker_region(ticker: str, category: str) -> str:
     if category == "kr":
         return "KR"
-    if ticker.endswith((".PA", ".DE")):
+    if ticker.upper().endswith(_EUROPE_SUFFIXES):
         return "EU"
     if ticker.endswith(".T"):
         return "JP"
