@@ -17,7 +17,12 @@ from portfolio_core.collectors import (
     fetch_yahoo_prices_batch,
     yahoo_batch_target,
 )
-from portfolio_core.collect_common import collector_lock, parse_categories
+from portfolio_core.collect_common import (
+    DAILY_PRICE_SCOPE_CATEGORIES,
+    collector_lock,
+    daily_price_run_scopes,
+    parse_categories,
+)
 from portfolio_core.corporate_actions import refresh_stock_splits
 from portfolio_core.db import connect, ensure_dividend_tables, initialize_schema
 from portfolio_core.dividend_refresh import refresh_dividend_events
@@ -28,6 +33,7 @@ from portfolio_core.fundamentals import fetch_fundamentals
 from portfolio_core.price_store import (
     earnings_update_due_tickers,
     history_backfill_status,
+    infer_category,
     load_watch,
     load_ticker_profiles,
     repair_split_adjusted_daily_prices,
@@ -299,6 +305,14 @@ def _run(args: argparse.Namespace) -> int:
         except Exception as exc:
             stage_errors.append("dividends")
             print(f"Stage failed: dividends: {type(exc).__name__}: {exc}")
+        update_collector_run(
+            "dividends",
+            dividend_count,
+            {
+                "split_count": split_count,
+                "stage_errors": stage_errors,
+            },
+        )
         print(f"Dividends-only: checked {dividend_count} tickers, updated splits for {split_count}")
         return 1 if stage_errors else 0
 
@@ -306,12 +320,14 @@ def _run(args: argparse.Namespace) -> int:
     fetched, errors = collect_prices(categories, args.ticker, args.history_start)
 
     stage_errors: list[str] = []
+    saved_items: list[CollectedPrice] = []
     saved_tickers = 0
     row_count = 0
     for item in fetched:
         try:
             row_count += save_daily_prices(item.ticker, item.recent, item.source)
             saved_tickers += 1
+            saved_items.append(item)
         except Exception as exc:
             stage_errors.append(f"save:{item.ticker}")
             print(f"Stage failed: save {item.ticker}: {type(exc).__name__}: {exc}")
@@ -381,15 +397,24 @@ def _run(args: argparse.Namespace) -> int:
     except Exception as exc:
         stage_errors.append("performance-snapshots")
         print(f"Stage failed: performance-snapshots: {type(exc).__name__}: {exc}")
-    update_collector_run(
-        "price-daily",
-        saved_tickers,
-        {
-            "categories": categories,
-            "fetch_errors": len(errors),
-            "stage_errors": stage_errors,
-        },
-    )
+    run_meta = {
+        "categories": categories,
+        "fetch_errors": len(errors),
+        "stage_errors": stage_errors,
+    }
+    update_collector_run("price-daily", saved_tickers, run_meta)
+    daily_scopes = daily_price_run_scopes(categories)
+    for scope in daily_scopes:
+        scope_count = (
+            saved_tickers
+            if len(daily_scopes) == 1
+            else sum(
+                1
+                for item in saved_items
+                if infer_category(item.ticker) in DAILY_PRICE_SCOPE_CATEGORIES[scope]
+            )
+        )
+        update_collector_run(f"price-daily:{scope}", scope_count, run_meta)
     print(f"Updated {len(fetched)} tickers / {row_count} daily rows")
     all_errors = errors + [f"{ticker}:earnings" for ticker in earnings_errors]
     if all_errors:

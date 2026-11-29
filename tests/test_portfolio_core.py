@@ -2518,7 +2518,7 @@ def test_collect_quotes_does_not_record_intentionally_skipped_runs():
         assert cq.main() == 0 and recorded == []
         cq.collect_snapshots = lambda categories, tickers: ([], ["005930.KS"])  # 실패는 기록한다
         cq.main()
-        assert recorded == [("price", 0)]
+        assert recorded == [("price", 0), ("price:kr", 0)]
     finally:
         cq.collect_snapshots, cq.update_collector_run, cq.initialize_schema, _sys.argv = originals
         cq.collector_lock = original_lock

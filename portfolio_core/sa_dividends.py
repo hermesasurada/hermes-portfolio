@@ -132,11 +132,17 @@ def _window(ex_date: str) -> tuple[str, str]:
             (day + timedelta(days=MATCH_WINDOW_DAYS)).isoformat())
 
 
-def import_recent(days: int = 7, dry_run: bool = False) -> dict:
-    """최근 N일 SA 배당선언을 임시 배당 이벤트로 넣는다. 자체 수집 행이 있는 배당은 건드리지 않는다."""
-    stats = {"articles": 0, "parsed": 0, "inserted": 0, "updated": 0, "covered": 0, "skipped": 0, "events": []}
-    rows = _sa_rows(days)
-    stats["articles"] = len(rows)
+def import_provisional_rows(
+    source: str,
+    rows: list[sqlite3.Row],
+    *,
+    extract_ticker,
+    parse_row,
+    label_row,
+    dry_run: bool = False,
+) -> dict:
+    """임시 배당 출처(sa·wm) 공통 반영기. 자체 수집·타 출처 행이 ±7일 안에 있으면 건드리지 않는다."""
+    stats = {"articles": len(rows), "parsed": 0, "inserted": 0, "updated": 0, "covered": 0, "skipped": 0, "events": []}
     if not rows:
         return stats
     now = _now_text()
@@ -144,16 +150,14 @@ def import_recent(days: int = 7, dry_run: bool = False) -> dict:
         ensure_dividend_tables(conn)
         tracked = {r[0] for r in conn.execute("SELECT ticker FROM tickers")}
         for row in rows:
-            ticker = str(row["ticker"] or "").split(",")[0].strip().upper()
+            ticker = extract_ticker(row)
             if ticker not in tracked or ticker_currency(ticker) != "USD":
                 stats["skipped"] += 1
                 continue
             try:
-                article_day = _article_day_et(str(row["email_time_et"]))
+                event = parse_row(row)
             except ValueError:
-                stats["skipped"] += 1
-                continue
-            event = parse_declaration(row["original_title"], row["source_text"], article_day)
+                event = None
             if not event:
                 stats["skipped"] += 1
                 continue
@@ -163,17 +167,17 @@ def import_recent(days: int = 7, dry_run: bool = False) -> dict:
                 "SELECT ex_date, source FROM dividend_events WHERE ticker = ? AND ex_date BETWEEN ? AND ?",
                 (ticker, lo, hi),
             ).fetchall()
-            if any(r["source"] != SOURCE for r in near):
-                stats["covered"] += 1          # 자체 수집이 이미 가져왔다 — 자체 값이 우선
+            if any(r["source"] != source for r in near):
+                stats["covered"] += 1          # 자체 수집이나 다른 임시 출처가 이미 넣었다
                 continue
-            label = f"{ticker} {event['ex_date']} ${event['amount']} (sa #{row['id']})"
+            label = label_row(ticker, event, row)
             if dry_run:
                 stats["events"].append(label)
                 continue
-            # 같은 배당의 SA 정정 기사: 이전 SA 행을 지우고 새로 쓴다(배당락일이 바뀌었을 수 있다)
+            # 같은 출처의 정정 기사: 이전 행을 지우고 새로 쓴다(배당락일이 바뀌었을 수 있다)
             removed = conn.execute(
                 "DELETE FROM dividend_events WHERE ticker = ? AND source = ? AND ex_date BETWEEN ? AND ?",
-                (ticker, SOURCE, lo, hi),
+                (ticker, source, lo, hi),
             ).rowcount
             conn.execute(
                 """
@@ -182,7 +186,7 @@ def import_recent(days: int = 7, dry_run: bool = False) -> dict:
                 VALUES (?, ?, ?, ?, 'USD', ?, ?, ?, ?)
                 ON CONFLICT(ticker, ex_date) DO NOTHING
                 """,
-                (ticker, event["ex_date"], event["pay_date"], event["amount"], SOURCE, now,
+                (ticker, event["ex_date"], event["pay_date"], event["amount"], source, now,
                  event["declaration_date"], event["record_date"]),
             )
             stats["updated" if removed else "inserted"] += 1
@@ -190,6 +194,22 @@ def import_recent(days: int = 7, dry_run: bool = False) -> dict:
                 stats["events"].append(label)
         conn.commit()
     return stats
+
+
+def import_recent(days: int = 7, dry_run: bool = False) -> dict:
+    """최근 N일 SA 배당선언을 임시 배당 이벤트로 넣는다. 자체 수집 행이 있는 배당은 건드리지 않는다."""
+    return import_provisional_rows(
+        SOURCE,
+        _sa_rows(days),
+        extract_ticker=lambda row: str(row["ticker"] or "").split(",")[0].strip().upper(),
+        parse_row=lambda row: parse_declaration(
+            row["original_title"],
+            row["source_text"],
+            _article_day_et(str(row["email_time_et"])),
+        ),
+        label_row=lambda ticker, event, row: f"{ticker} {event['ex_date']} ${event['amount']} (sa #{row['id']})",
+        dry_run=dry_run,
+    )
 
 
 def drop_superseded(conn, ticker: str, ex_dates: list[str]) -> int:

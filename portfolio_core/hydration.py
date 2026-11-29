@@ -21,6 +21,13 @@ def hydrate_ticker(ticker: str, years: int = 10) -> dict:
         meta = conn.execute("SELECT name FROM tickers WHERE ticker = ?", (ticker,)).fetchone()
     name = (meta["name"] if meta and meta["name"] else "")
     try:
+        # 분할 이력을 가격 저장·지표 계산보다 먼저 받아야 신규 종목의 일봉 보정과
+        # 총수익·추세 캐시가 첫 계산부터 분할을 반영한다.
+        result["stock_splits"] = refresh_stock_splits([ticker], force=True).get(ticker, 0)
+    except Exception as exc:
+        result["stock_splits_error"] = str(exc)
+
+    try:
         category = infer_category(ticker)
         rows = fetch_history_rows(category, ticker, period=f"{years}y")
         source = "fdr-history" if category == "kr" else "upbit-history" if category == "crypto" else "yf-history"
@@ -56,11 +63,6 @@ def hydrate_ticker(ticker: str, years: int = 10) -> dict:
         result["logo"] = cache_logo(ticker, name=name)
     except Exception as exc:
         result["logo_error"] = str(exc)
-
-    try:
-        result["stock_splits"] = refresh_stock_splits([ticker], force=True).get(ticker, 0)
-    except Exception as exc:
-        result["stock_splits_error"] = str(exc)
 
     return result
 

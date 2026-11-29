@@ -93,7 +93,32 @@ def us_market_status() -> dict:
     }
 
 
-def yahoo_quote_batch(symbols: list[str]) -> dict[str, dict]:
+YAHOO_BATCH_SIZE = 120
+
+
+def _yahoo_quote_chunk(symbols: list[str], fields: str) -> dict[str, dict]:
+    base = (
+        "https://query1.finance.yahoo.com/v7/finance/quote"
+        f"?symbols={quote(','.join(symbols))}&fields={quote(fields)}"
+    )
+
+    def _call(opener: urllib.request.OpenerDirector, crumb: str) -> dict:
+        with opener.open(f"{base}&crumb={quote(crumb)}", timeout=8) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    opener, crumb = _yahoo_session()
+    try:
+        payload = _call(opener, crumb)
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (401, 403):
+            raise
+        opener, crumb = _yahoo_session(force=True)  # 크럼 만료 → 1회만 재발급 후 재시도
+        payload = _call(opener, crumb)
+    results = payload.get("quoteResponse", {}).get("result", [])
+    return {str(item.get("symbol", "")).upper(): item for item in results if item.get("symbol")}
+
+
+def yahoo_quote_batch(symbols: list[str], chunk_size: int = YAHOO_BATCH_SIZE) -> dict[str, dict]:
     if not symbols:
         return {}
     fields = ",".join(
@@ -114,25 +139,12 @@ def yahoo_quote_batch(symbols: list[str]) -> dict[str, dict]:
             "postMarketTime",
         ]
     )
-    base = (
-        "https://query1.finance.yahoo.com/v7/finance/quote"
-        f"?symbols={quote(','.join(symbols))}&fields={quote(fields)}"
-    )
-
-    def _call(opener: urllib.request.OpenerDirector, crumb: str) -> dict:
-        with opener.open(f"{base}&crumb={quote(crumb)}", timeout=8) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    opener, crumb = _yahoo_session()
-    try:
-        payload = _call(opener, crumb)
-    except urllib.error.HTTPError as exc:
-        if exc.code not in (401, 403):
-            raise
-        opener, crumb = _yahoo_session(force=True)  # 크럼 만료 → 1회만 재발급 후 재시도
-        payload = _call(opener, crumb)
-    results = payload.get("quoteResponse", {}).get("result", [])
-    return {str(item.get("symbol", "")).upper(): item for item in results if item.get("symbol")}
+    size = max(1, int(chunk_size or YAHOO_BATCH_SIZE))
+    ordered = list(dict.fromkeys(symbols))
+    merged: dict[str, dict] = {}
+    for offset in range(0, len(ordered), size):
+        merged.update(_yahoo_quote_chunk(ordered[offset : offset + size], fields))
+    return merged
 
 
 def extended_quote_pick(quote_row: dict) -> tuple[float | None, str | None]:

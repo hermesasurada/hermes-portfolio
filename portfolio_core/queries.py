@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
 from typing import Iterable
@@ -175,20 +176,54 @@ def load_collection_diagnostics(conn: sqlite3.Connection) -> dict:
         """
     ).fetchall()
     stale = stale_price_rows(last_rows)
-    run = conn.execute(
-        "SELECT updated_at, item_count FROM collector_runs WHERE name = 'price'"
-    ).fetchone()
-    daily_run = conn.execute(
-        "SELECT updated_at, item_count FROM collector_runs WHERE name = 'price-daily'"
-    ).fetchone()
+    run_names = (
+        "price",
+        "price:overseas",
+        "price:kr",
+        "price:crypto",
+        "price-daily",
+        "price-daily:overseas",
+        "price-daily:kr",
+        "dividends",
+    )
+    run_rows = {
+        row["name"]: row
+        for row in conn.execute(
+            f"""
+            SELECT name, updated_at, item_count, meta_json
+            FROM collector_runs
+            WHERE name IN ({",".join("?" for _ in run_names)})
+            """,
+            run_names,
+        ).fetchall()
+    }
+
+    def _run_payload(name: str, include_meta: bool = False) -> dict | None:
+        row = run_rows.get(name)
+        if row is None:
+            return None
+        payload: dict = {"updated_at": row["updated_at"], "item_count": row["item_count"]}
+        if include_meta:
+            try:
+                payload["meta"] = json.loads(row["meta_json"]) if row["meta_json"] else None
+            except (TypeError, json.JSONDecodeError):
+                payload["meta"] = None
+        return payload
+
     return {
         "dividend_errors": [{"ticker": row["ticker"], "status": row["status"]} for row in dividend_errors],
         "stale_prices": [{"ticker": row["ticker"], "last_date": row["last_date"]} for row in stale],
-        "price_run": ({"updated_at": run["updated_at"], "item_count": run["item_count"]} if run else None),
-        "daily_price_run": (
-            {"updated_at": daily_run["updated_at"], "item_count": daily_run["item_count"]}
-            if daily_run else None
-        ),
+        "price_run": _run_payload("price"),
+        "daily_price_run": _run_payload("price-daily"),
+        "price_runs": {
+            scope: _run_payload(f"price:{scope}", include_meta=True)
+            for scope in ("overseas", "kr", "crypto")
+        },
+        "daily_price_runs": {
+            scope: _run_payload(f"price-daily:{scope}", include_meta=True)
+            for scope in ("overseas", "kr")
+        },
+        "dividend_run": _run_payload("dividends", include_meta=True),
     }
 
 

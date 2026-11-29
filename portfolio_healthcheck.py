@@ -24,8 +24,23 @@ from portfolio_core.queries import load_collection_diagnostics
 from portfolio_core.technical_stats import TECHNICAL_CACHE_VERSION
 from portfolio_core.tickers import asset_class
 
-PRICE_RUN_MAX_AGE_HOURS = 36  # 주말 고려 — 평일 10분 주기 수집이 이보다 오래 멈추면 이상
+PRICE_RUN_MAX_AGE_HOURS = 36  # 주말 고려 — 평일 수집이 이보다 오래 멈추면 이상 (구 단일 키 폴백용)
 DAILY_PRICE_RUN_MAX_AGE_HOURS = 48
+# 시장별 정상 휴장 공백을 반영한 중단 임계(시간):
+# - crypto: 24/7 분 단위 → 12h
+# - overseas 실시간: 월 00:00 ~ 토 09:59 KST (주말 공백 최대 ~39h) → 48h
+# - kr 실시간: 평일 09:00 ~ 18:59 KST (금 18:59 → 월 08:45 = ~62h) → 72h
+# - kr 일배치: 평일 20:00 KST (금 20:00 → 월 08:45 = ~61h) → 72h
+# - overseas 일배치: 화~토 10:05 KST (토 10:05 → 화 08:45 = ~71h) → 84h
+PRICE_RUN_SCOPES = (
+    ("overseas", "해외", 48),
+    ("kr", "한국", 72),
+    ("crypto", "코인", 12),
+)
+DAILY_PRICE_RUN_SCOPES = (
+    ("overseas", "해외", 84),
+    ("kr", "한국", 72),
+)
 DAILY_CACHE_MAX_AGE_HOURS = 60  # 24h TTL과 크론 시각 차이로 이틀째 갱신되는 정상 주기 허용
 MARKET_CACHE_MAX_AGE_HOURS = 120  # 주말·휴장 뒤 첫 일배치 전까지 허용
 
@@ -63,6 +78,43 @@ def _awaiting_first_daily_run(row: dict) -> bool:
     except ValueError:
         return False
     return (datetime.now(KST).date() - added).days <= 1
+
+
+def _check_run_group(
+    problems: list[str],
+    label: str,
+    legacy_key: str,
+    scoped_runs: dict[str, dict | None],
+    legacy_run: dict | None,
+    scope_specs: tuple[tuple[str, str, float], ...],
+    legacy_max_age_hours: float,
+) -> None:
+    present_scopes = [spec for spec in scope_specs if scoped_runs.get(spec[0]) is not None]
+    if present_scopes:
+        for scope, scope_label, max_age in present_scopes:
+            run = scoped_runs[scope]
+            age = _run_age_hours(run["updated_at"])
+            if age is None or age > max_age:
+                age_text = f"{age:.0f}시간 전" if age is not None else "시각 파싱 불가"
+                problems.append(f"{label}({scope_label}) 중단 의심 — 마지막 실행 {age_text} ({run['updated_at']})")
+            elif int(run["item_count"] or 0) == 0:
+                problems.append(f"{label}({scope_label}) 결과 0건 ({run['updated_at']})")
+            else:
+                stage_errors = (run.get("meta") or {}).get("stage_errors") or []
+                if stage_errors:
+                    problems.append(
+                        f"{label}({scope_label}) 단계 오류 {len(stage_errors)}건: {', '.join(map(str, stage_errors[:5]))}"
+                    )
+        # 일부 시장만 아직 첫 기록 전(배포 직후 전환기)이라면 구 단일 키 신선도도 함께 확인한다.
+        if len(present_scopes) == len(scope_specs):
+            return
+    age = _run_age_hours(legacy_run["updated_at"]) if legacy_run else None
+    if age is None:
+        problems.append(f"{label} 기록 없음 (collector_runs: {legacy_key})")
+    elif age > legacy_max_age_hours:
+        problems.append(f"{label} 중단 의심 — 마지막 실행 {age:.0f}시간 전 ({legacy_run['updated_at']})")
+    elif int(legacy_run["item_count"] or 0) == 0:
+        problems.append(f"{label} 결과 0건 ({legacy_run['updated_at']})")
 
 
 def check() -> list[str]:
@@ -174,25 +226,24 @@ def check() -> list[str]:
         more = f" 외 {len(stale) - 8}건" if len(stale) > 8 else ""
         problems.append(f"가격 정체(4일+) {len(stale)}건: {tickers}{more}")
 
-    run = diag["price_run"]
-    age = _run_age_hours(run["updated_at"]) if run else None
-    if age is None:
-        problems.append("가격 수집 기록 없음 (collector_runs)")
-    elif age > PRICE_RUN_MAX_AGE_HOURS:
-        problems.append(f"가격 수집 중단 의심 — 마지막 실행 {age:.0f}시간 전 ({run['updated_at']})")
-    elif int(run["item_count"] or 0) == 0:
-        problems.append(f"가격 수집 결과 0건 ({run['updated_at']})")
-
-    daily_run = diag["daily_price_run"]
-    daily_age = _run_age_hours(daily_run["updated_at"]) if daily_run else None
-    if daily_age is None:
-        problems.append("가격 일배치 기록 없음 (collector_runs: price-daily)")
-    elif daily_age > DAILY_PRICE_RUN_MAX_AGE_HOURS:
-        problems.append(
-            f"가격 일배치 중단 의심 — 마지막 실행 {daily_age:.0f}시간 전 ({daily_run['updated_at']})"
-        )
-    elif int(daily_run["item_count"] or 0) == 0:
-        problems.append(f"가격 일배치 결과 0건 ({daily_run['updated_at']})")
+    _check_run_group(
+        problems,
+        "가격 수집",
+        "price",
+        diag.get("price_runs") or {},
+        diag["price_run"],
+        PRICE_RUN_SCOPES,
+        PRICE_RUN_MAX_AGE_HOURS,
+    )
+    _check_run_group(
+        problems,
+        "가격 일배치",
+        "price-daily",
+        diag.get("daily_price_runs") or {},
+        diag["daily_price_run"],
+        DAILY_PRICE_RUN_SCOPES,
+        DAILY_PRICE_RUN_MAX_AGE_HOURS,
+    )
 
     return problems
 

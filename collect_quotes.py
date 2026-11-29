@@ -7,10 +7,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from portfolio_core.collect_common import collector_lock, parse_categories
+from portfolio_core.collect_common import (
+    PRICE_SCOPE_CATEGORIES,
+    collector_lock,
+    parse_categories,
+    price_run_scopes,
+)
 from portfolio_core.db import initialize_schema
 from portfolio_core.price_store import (
     collector_run_due,
+    infer_category,
     load_watch,
     save_daily_prices,
     update_collector_run,
@@ -49,11 +55,20 @@ def main() -> int:
         # 'price' 행은 한국·해외·코인 수집기가 번갈아 덮어써서, 건너뛴 실행이 0건으로 덮으면
         # 08:45 점검이 '가격 수집 결과 0건'으로 거짓 경보를 냈다(2026-09-30). 실패는 errors로 남는다.
         if cache_entries or errors:
-            update_collector_run(
-                "price",
-                len(cache_entries),
-                {"categories": categories, "errors": len(errors)},
-            )
+            meta = {"categories": categories, "errors": len(errors)}
+            update_collector_run("price", len(cache_entries), meta)
+            scopes = price_run_scopes(categories)
+            for scope in scopes:
+                scope_count = (
+                    len(cache_entries)
+                    if len(scopes) == 1
+                    else sum(
+                        1
+                        for item in fetched
+                        if infer_category(item.ticker) in PRICE_SCOPE_CATEGORIES[scope]
+                    )
+                )
+                update_collector_run(f"price:{scope}", scope_count, meta)
 
         if not args.skip_technicals and collector_run_due(technical_run_name, TECHNICAL_REFRESH_SECONDS):
             watch = load_watch(categories=categories, tickers=args.ticker)

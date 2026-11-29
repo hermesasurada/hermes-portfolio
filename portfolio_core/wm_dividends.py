@@ -25,10 +25,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .db import connect, ensure_dividend_tables
-from .dividend_sources import _now_text
-from .sa_dividends import _DATE, _parse_date, _window
-from .tickers import ticker_currency
+from .sa_dividends import _DATE, _parse_date, import_provisional_rows
 
 WM_DB_PATH = Path(os.environ.get(
     "WM_DB", Path.home() / "projects" / "website-monitor" / "data" / "website_monitor_v2.db"))
@@ -113,61 +110,14 @@ def _article_day(row: sqlite3.Row) -> date:
 
 def import_recent(days: int = 7, dry_run: bool = False) -> dict:
     """최근 N일 wm 배당 공시를 임시 배당 이벤트로 넣는다. 다른 출처 행이 있는 배당은 건드리지 않는다."""
-    stats = {"articles": 0, "parsed": 0, "inserted": 0, "updated": 0, "covered": 0, "skipped": 0, "events": []}
-    rows = _wm_rows(days)
-    stats["articles"] = len(rows)
-    if not rows:
-        return stats
-    now = _now_text()
-    with connect() as conn:
-        ensure_dividend_tables(conn)
-        tracked = {r[0] for r in conn.execute("SELECT ticker FROM tickers")}
-        for row in rows:
-            ticker = str(row["ticker"] or "").strip().upper()
-            if ticker not in tracked or ticker_currency(ticker) != "USD":
-                stats["skipped"] += 1
-                continue
-            try:
-                article_day = _article_day(row)
-            except ValueError:
-                stats["skipped"] += 1
-                continue
-            event = parse_release(row["title"], row["body"], article_day)
-            if not event:
-                stats["skipped"] += 1
-                continue
-            stats["parsed"] += 1
-            lo, hi = _window(event["ex_date"])
-            near = conn.execute(
-                "SELECT ex_date, source FROM dividend_events WHERE ticker = ? AND ex_date BETWEEN ? AND ?",
-                (ticker, lo, hi),
-            ).fetchall()
-            if any(r["source"] != SOURCE for r in near):
-                stats["covered"] += 1          # 자체 수집이나 sa가 이미 넣었다
-                continue
-            label = f"{ticker} {event['ex_date']} ${event['amount']} (wm #{row['id']})"
-            if dry_run:
-                stats["events"].append(label)
-                continue
-            removed = conn.execute(
-                "DELETE FROM dividend_events WHERE ticker = ? AND source = ? AND ex_date BETWEEN ? AND ?",
-                (ticker, SOURCE, lo, hi),
-            ).rowcount
-            conn.execute(
-                """
-                INSERT INTO dividend_events
-                  (ticker, ex_date, pay_date, amount, currency, source, fetched_at, declaration_date, record_date)
-                VALUES (?, ?, ?, ?, 'USD', ?, ?, ?, ?)
-                ON CONFLICT(ticker, ex_date) DO NOTHING
-                """,
-                (ticker, event["ex_date"], event["pay_date"], event["amount"], SOURCE, now,
-                 event["declaration_date"], event["record_date"]),
-            )
-            stats["updated" if removed else "inserted"] += 1
-            if not removed:
-                stats["events"].append(label)
-        conn.commit()
-    return stats
+    return import_provisional_rows(
+        SOURCE,
+        _wm_rows(days),
+        extract_ticker=lambda row: str(row["ticker"] or "").strip().upper(),
+        parse_row=lambda row: parse_release(row["title"], row["body"], _article_day(row)),
+        label_row=lambda ticker, event, row: f"{ticker} {event['ex_date']} ${event['amount']} (wm #{row['id']})",
+        dry_run=dry_run,
+    )
 
 
 def main() -> None:

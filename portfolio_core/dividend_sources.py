@@ -438,6 +438,7 @@ def _kind_document_rows(acptno: str) -> list[dict]:
                     })
     except Exception as exc:
         print(f"[dividends] {acptno} kind-doc failed: {type(exc).__name__}: {exc}")
+        return rows
     _kind_doc_cache[acptno] = rows
     return rows
 
