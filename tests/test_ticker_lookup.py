@@ -6,6 +6,16 @@ from unittest import mock
 from portfolio_core import ticker_lookup
 
 
+class TickerRegionTests(unittest.TestCase):
+    def test_asia_exchange_suffixes(self):
+        """홍콩·대만·중국 접미사는 US가 아니라 각 지역(2026-11-29 사용자 지시)."""
+        for ticker, region in (("0388.HK", "HK"), ("2330.TW", "TW"), ("6488.TWO", "TW"),
+                               ("688981.SS", "CN"), ("300750.SZ", "CN"), ("7203.T", "JP"),
+                               ("SAN.PA", "EU"), ("NVDA", "US")):
+            self.assertEqual(ticker_lookup.ticker_region(ticker, "overseas"), region, ticker)
+        self.assertEqual(ticker_lookup.ticker_region("005930.KS", "kr"), "KR")
+
+
 class KoreanLookupFallbackTests(unittest.TestCase):
     def test_naver_http_error_returns_none(self):
         error = urllib.error.HTTPError("https://stock.naver.com/x", 404, "Not Found", {}, None)

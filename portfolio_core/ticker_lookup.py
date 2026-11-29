@@ -96,6 +96,10 @@ def normalize_lookup_ticker(value: str) -> str:
     return resolve_kr_suffix(ticker) if re.fullmatch(r"\d{6}", ticker) else ticker
 
 
+# 홍콩·대만·중국 거래소(2026-11-29 사용자 지시 — 그 전엔 아래 규칙에 없어 전부 US로 저장됐다)
+_ASIA_SUFFIX_REGION = ((".HK", "HK"), (".TWO", "TW"), (".TW", "TW"), (".SS", "CN"), (".SZ", "CN"))
+
+
 def ticker_region(ticker: str, category: str) -> str:
     if category == "kr":
         return "KR"
@@ -103,6 +107,10 @@ def ticker_region(ticker: str, category: str) -> str:
         return "EU"
     if ticker.endswith(".T"):
         return "JP"
+    upper = ticker.upper()
+    for suffix, region in _ASIA_SUFFIX_REGION:
+        if upper.endswith(suffix):
+            return region
     if category == "index":
         return MARKET_INDEXES.get(ticker, {}).get("region") or "US"
     return "US"
