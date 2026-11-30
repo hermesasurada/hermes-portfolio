@@ -213,6 +213,7 @@ async function refreshPortfolio({ shouldApply = () => true } = {}) {
       resetStatsForPriceMode();
     }
     mergePortfolioRefresh(payload);
+    if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
     renderPortfolioRefresh();
     if (transactionsExpanded) loadTransactions().catch(() => {});
   })();
@@ -228,7 +229,7 @@ async function load() {
   loadInFlight = (async () => {
     data = await apiFetchPortfolio(usExtendedEnabled());
     restoreAccountSelection();
-    if (!document.getElementById("tradeDate").value) document.getElementById("tradeDate").value = todayLocal();
+    if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
     renderCurrencyFilter();
     render();
     if (transactionsExpanded) loadTransactions().catch(() => {});
@@ -393,6 +394,8 @@ document.getElementById("tradeAccount").addEventListener("change", () => {
 });
 document.getElementById("tradeTicker").addEventListener("change", updateTradeTickerDefaults);
 document.getElementById("tradeTicker").addEventListener("input", previewTradeTickerDefaults);
+document.getElementById("tradeDate")?.addEventListener("input", () => markTradeDateManual());
+document.getElementById("tradeDate")?.addEventListener("change", () => markTradeDateManual());
 document.getElementById("tradeModalClose")?.addEventListener("click", closeTradeModal);
 document.getElementById("tradeModalCancel")?.addEventListener("click", closeTradeModal);
 document.getElementById("tradeModal")?.addEventListener("click", event => {

@@ -905,12 +905,32 @@ async function loadTransactions() {
   renderTransactions(payload.transactions);
 }
 
+function markTradeDateManual(today = todayLocal()) {
+  const el = document.getElementById("tradeDate");
+  if (!el) return;
+  el.dataset = el.dataset || {};
+  el.dataset.manualDay = today;
+}
+
+function syncTradeDateDefault(today = todayLocal()) {
+  const el = document.getElementById("tradeDate");
+  if (!el) return;
+  el.dataset = el.dataset || {};
+  const isManualToday = el.dataset.manualDay === today && Boolean(el.value);
+  if (!el.value || !isManualToday) {
+    el.value = today;
+    el.dataset.autoDate = today;
+    delete el.dataset.manualDay;
+  }
+}
+
 function openTradeModal() {
   const modal = document.getElementById("tradeModal");
   if (modal?.open) {
     document.getElementById("tradeQty")?.focus();
     return;
   }
+  syncTradeDateDefault();
   if (modal && typeof modal.showModal === "function") {
     modal.showModal();
     requestAnimationFrame(() => document.getElementById("tradeQty")?.focus());
