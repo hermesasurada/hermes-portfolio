@@ -3171,6 +3171,11 @@ tr:hover .fav-star,
   background: color-mix(in srgb, var(--muted) 10%, transparent);
   color: var(--ink);
 }
+.cstat-compare-ticker span {   /* 종목명(긴 ETF명은 말줄임, 전체는 title) */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cstat-compare-ticker small {
   overflow: hidden;
   color: var(--muted);

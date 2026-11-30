@@ -1,4 +1,5 @@
 // 비교(compare) 차트 전용: 공통기간·시리즈·범례·검색추가·호버툴팁·렌더. app-line-chart.js에서 분리.
+// 범례·툴팁·비교 지표표 머리는 티커 대신 종목명(노출명칭)으로 표기(2026-11-30 사용자 지시).
 function chartCompareSeries(payload) {
   // 종목별 양수 가격 시계열
   const raw = [payload, ...chartComparePayloads].map((item, index) => {
@@ -235,7 +236,7 @@ function bindCompareHover(series, geometry) {
       const pctCls = changeDirection(point.close).cls;
       return `<div class="ct-row">
         ${logoHtml}
-        <span class="ct-name" style="color:${item.color}">${esc(item.ticker || item.name)}</span>
+        <span class="ct-name" style="color:${item.color}">${esc(item.name || item.ticker)}</span>
         <span class="ct-pct ${pctCls}">${esc(pctChartLabel1(point.close))}</span>
         <span class="ct-price">${chartMoney(point.value, item.currency, item.ticker)}</span>
         <span class="ct-rsi">${Number.isFinite(point.rsi) ? `RSI ${point.rsi.toFixed(1)}` : "RSI -"}</span>
@@ -329,7 +330,7 @@ function renderCompareLineChart(payload) {
     .filter(Boolean), compactChart ? 12 : 9);
   const clampRsiY = value => Math.max(rsiTop + 7, Math.min(rsiBottom - 4, value));
   const rsiGuides = [30, 50, 70].map(value => ({ value, y: rsiYFor(value) }));
-  const legend = series.map(item => `<span class="perf-legend-item ${item.primary ? "" : "removable"}" style="color:${item.color}"><i style="background:${item.color}"></i><span class="pl-name">${esc(item.ticker || item.name)}</span>${item.primary ? "" : `<button class="legend-remove" type="button" data-compare-remove="${esc(item.ticker)}" aria-label="${esc(item.ticker)} 비교 삭제" title="비교 삭제">&times;</button>`}</span>`).join("");
+  const legend = series.map(item => `<span class="perf-legend-item ${item.primary ? "" : "removable"}" style="color:${item.color}"><i style="background:${item.color}"></i><span class="pl-name" title="${esc(item.ticker)}">${esc(item.name || item.ticker)}</span>${item.primary ? "" : `<button class="legend-remove" type="button" data-compare-remove="${esc(item.ticker)}" aria-label="${esc(item.name || item.ticker)} 비교 삭제" title="비교 삭제">&times;</button>`}</span>`).join("");
   document.getElementById("chartCanvas").innerHTML = `
     <div class="perf-chart-top">
       <div class="perf-legend">${legend}</div>
