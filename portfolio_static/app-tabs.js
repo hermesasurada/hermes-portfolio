@@ -617,11 +617,11 @@ function dividendRowContinues(previous, item) {
 
 function dividendQtyCell(row) {
   const qty = Number(row.qty) || 0;
-  const text = fmt2.format(qty);
+  const text = qtyFmt.format(qty);
   const holding = Number(row.holding_qty);
   if (!Number.isFinite(holding) || Math.abs(holding - qty) < 1e-9) return text;
   const exDate = row.ex_date ? dividendDateText(row.ex_date) : "배당락일";
-  const title = `배당락일(${exDate}) 기준 ${fmt2.format(qty)}주 · 지금 보유 ${fmt2.format(holding)}주 — 배당락 뒤 거래는 이번 배당에 반영하지 않음`;
+  const title = `배당락일(${exDate}) 기준 ${qtyFmt.format(qty)}주 · 지금 보유 ${qtyFmt.format(holding)}주 — 배당락 뒤 거래는 이번 배당에 반영하지 않음`;
   return `<span class="dividend-qty-adjusted" title="${esc(title)}">${text}</span>`;
 }
 

@@ -1554,7 +1554,7 @@ function renderTable() {
       <td>${changeMarkup(r)}</td>
       <td class="extended-change-col ${hideExtendedColumn ? "hidden" : ""}">${extendedChangeText(r) || "-"}</td>
       <td class="price-cell-td${pulse}">${currentPriceMarkup(r)}</td>
-      <td>${noPosition ? "-" : fmt2.format(r.qty)}</td>
+      <td>${noPosition ? "-" : (String(r.ticker).toUpperCase() === "BTC" ? fmt2 : qtyFmt).format(r.qty)}</td>
       <td>${noPosition ? "-" : changeKrwText(r.change_krw, { zeroWhenFlat: isHolidayPreviousSession(r) })}</td>
       <td>${noPosition ? "-" : valueMarkup(r)}</td>
       <td>${noPosition ? "-" : weightText(r.weight_pct)}</td>

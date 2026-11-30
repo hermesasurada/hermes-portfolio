@@ -12,6 +12,9 @@ function fixedDigits(value, digits) {
   return Number(value).toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 const btcQtyFmt = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 8 });
+// 수량은 소수 첫째 자리까지(2026-11-30 사용자 지시, 소수 주식 QLD 388.26139 → 388.3). 정수 주식은 끝자리 0을 붙이지 않는다.
+// 비트코인만 예외(0.47 BTC가 0.5가 된다) — 거래 화면은 8자리, 보유 표는 둘째 자리 그대로.
+const qtyFmt = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 1 });
 
 // Display-only conversion: keep API cumulative price returns untouched.
 function priceReturnCagr(value, years) {
@@ -109,7 +112,7 @@ function unitMoney(v, cur, ticker = "", formatter = null) {
 function tradeQtyText(qty, ticker = "") {
   const n = Number(qty);
   if (!Number.isFinite(n)) return "-";
-  return String(ticker).toUpperCase() === "BTC" ? btcQtyFmt.format(n) : fmt2.format(n);
+  return String(ticker).toUpperCase() === "BTC" ? btcQtyFmt.format(n) : qtyFmt.format(n);
 }
 // 환율 행: 시세가 곧 "원/외화 1단위" → 통화기호·KRW환산 없이 원 단위로만 표기.
 function fxRateText(v) {

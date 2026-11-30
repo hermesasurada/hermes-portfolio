@@ -17,4 +17,7 @@ assert.equal(run('consensusPriceText(88000, "KRW")'), '88,000');
 assert.equal(run('chartAxisMoney(2.65, "USD", "X", 0.05)'), '$2.65');
 assert.equal(run('chartAxisMoney(2.6, "USD", "X", 0.1)'), '$2.6');
 assert.equal(run('dividendMoneyText(0.26, "USD")'), '$0.26');
-console.log('price digits: 1 decimal, KRW/JPY whole, fine chart ticks, dividends untouched');
+assert.equal(run('tradeQtyText(388.26139, "QLD")'), '388.3');
+assert.equal(run('tradeQtyText(10, "AAPL")'), '10');
+assert.equal(run('tradeQtyText(0.47419751, "BTC")'), '0.47419751');
+console.log('qty 1 decimal (BTC exempt); price digits: 1 decimal, KRW/JPY whole, fine chart ticks, dividends untouched');
