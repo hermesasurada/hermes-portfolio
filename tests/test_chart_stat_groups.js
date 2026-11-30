@@ -35,6 +35,13 @@ assert.equal(rows.length, 57);   // 2026-11-21: 6개 추가, 2026-11-22: 변동�
 const groups = rows.filter((name, index) => index === 0 || rows[index - 1] !== name);
 assert.deepEqual(groups, ['밸류에이션', '배당', '수익성·성장', '재무·수급', '기술 지표', '기간 수익률', '추세·위험']);
 
+// 비교 지표판 빈 행 숨김(2026-11-30): 값이 없을 때 모든 지표 서식이 내는 글자를 '빈 칸'으로 알아봐야 한다.
+const emptyRows = ctx.chartStatMetricRows({ ticker: 'TEST', currency: 'USD' })
+  .filter(row => !ctx.compareStatCellEmpty(row[2])).map(row => row[1]);
+assert.deepEqual(h.plain(emptyRows), [], '통계가 없는 종목은 모든 지표가 빈 칸');
+assert.equal(ctx.compareStatCellEmpty('<button>0.55%</button>'), false);
+assert.equal(ctx.compareStatCellEmpty(' - '), true);
+
 const css = h.readStatic('styles.css');
 assert.doesNotMatch(css, /#chartStats \.cstat-row:nth-(last-)?child/, '끝 칸은 클래스(pc-col-end·pc-row-end)로 가린다');
 assert.match(css, /\.cstat-row\.cstat-head \{/);

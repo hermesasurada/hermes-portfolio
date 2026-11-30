@@ -214,6 +214,13 @@ function renderChartStats(payload) {
   // 배당이력 버튼 클릭은 app.js의 문서 위임이 처리
 }
 
+// 지표 칸이 비었는지: 서식 함수들이 값이 없으면 "-"(또는 빈 문자열)를 낸다. 링크 버튼 등 HTML은 글자만 본다.
+function compareStatCellEmpty(value) {
+  if (value == null) return true;
+  const text = String(value).replace(/<[^>]*>/g, "").trim();
+  return text === "" || text === "-" || text === "—";
+}
+
 function compareStatPayloads(payload) {
   return [payload, ...chartComparePayloads]
     .filter(Boolean)
@@ -257,7 +264,12 @@ function renderCompareChartStats(payload) {
     if (chartComparePayloads.length && chartPayload) renderLineChart(chartPayload);
   });
   const rowsByTicker = new Map(payloads.map(item => [item.ticker, chartStatMetricRows(item)]));
-  const metricRows = (rowsByTicker.get(payloads[0].ticker) || []).map(([group, label,,, mode], index) => ({ group, label, index, mode }));
+  const loaded = payloads.every(item => Boolean(statsData[item.ticker]));
+  // 비교 종목 전부가 값이 없는 지표 행은 숨긴다 — ETF끼리 비교하면 밸류·수익성·재무가 통째로 빈다(2026-11-30 사용자 지시,
+  // 보유 상세 표의 빈 열 숨김과 같은 규칙). 통계가 다 오기 전에는 숨기지 않는다(도착하며 행이 생겼다 사라지는 깜빡임 방지).
+  const metricRows = (rowsByTicker.get(payloads[0].ticker) || [])
+    .map(([group, label,,, mode], index) => ({ group, label, index, mode }))
+    .filter(row => !loaded || payloads.some(item => !compareStatCellEmpty(((rowsByTicker.get(item.ticker) || [])[row.index] || [])[2])));
   const columnTemplate = `132px repeat(${payloads.length}, 118px)`;
   const header = `
     <div class="cstat-compare-head" style="grid-template-columns:${columnTemplate}">
@@ -286,7 +298,6 @@ function renderCompareChartStats(payload) {
       </div>
     `;
   }).join("");
-  const loaded = payloads.every(item => Boolean(statsData[item.ticker]));
   el.innerHTML = `
     <div class="cstat-compare-wrap">
       <div class="cstat-compare-board">
