@@ -98,6 +98,24 @@ class LitePayloadMatchesFullTests(unittest.TestCase):
         last_close = self.conn.execute("SELECT close FROM daily_prices ORDER BY date DESC LIMIT 1").fetchone()[0]
         self.assertEqual(self.assert_lite_matches(last_close)["history_end"], "2026-03-05")
 
+    def test_registered_flag(self):
+        # 종목 전광판의 '포트폴리오에 추가'(2026-11-30)는 이 값으로 띄운다 — tickers 행이 있으면 True, 없으면 False.
+        self.assertIs(self.load(None, lite=True)["registered"], True)
+        conn = self.conn
+
+        @contextmanager
+        def fake_connect():
+            yield conn
+
+        status = {"is_regular": True, "is_closed": False, "use_live": False}
+        with mock.patch.object(charts_module, "connect", fake_connect), \
+             mock.patch.object(charts_module, "us_market_status", return_value=status), \
+             mock.patch.object(prices_module, "apply_us_live_prices", return_value={"use_live": False}), \
+             mock.patch.object(prices_module, "apply_kr_live_prices", return_value={}):
+            missing = charts_module.load_price_chart("ZZZ", lite=True)
+        self.assertIs(missing["registered"], False)
+        self.assertIsNone(missing["current_price"])
+
 
 if __name__ == "__main__":
     unittest.main()

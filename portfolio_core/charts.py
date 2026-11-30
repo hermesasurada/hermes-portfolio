@@ -281,6 +281,8 @@ def load_price_chart(
         "name": (meta["name"] if meta and meta["name"] else clean_ticker),
         "currency": currency,
         "category": (meta["category"] if meta else None),
+        # 관리종목(tickers 행) 여부 — 다른 서비스의 종목 전광판이 미등록 종목에 '포트폴리오에 추가'를 띄운다(2026-11-30).
+        "registered": meta is not None,
         "current_price": market_view["current_price"],
         "price_date": price_record.get("date"),
         "previous_price": market_view["previous_price"],
