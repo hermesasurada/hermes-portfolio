@@ -70,6 +70,8 @@ MARKET_INDEXES = {
     "DOW": {"name": "Dow", "symbol": "^DJI", "currency": "USD", "region": "US"},
     "RUSSELL2000": {"name": "Russell 2000", "symbol": "^RUT", "currency": "USD", "region": "US"},
     "KOSPI": {"name": "KOSPI", "symbol": "KS11", "currency": "KRW", "region": "KR"},
+    # 코스닥(2026-11-30, td·xw·wm 지수 칩용) — 야후 ^KQ11. 코스피처럼 네이버·FDR 경로는 없다
+    "KOSDAQ": {"name": "KOSDAQ", "symbol": "^KQ11", "currency": "KRW", "region": "KR"},
     "NIKKEI225": {"name": "Nikkei 225", "symbol": "^N225", "currency": "JPY", "region": "JP"},
     "SHANGHAI": {"name": "Shanghai Composite", "symbol": "000001.SS", "currency": "CNY", "region": "CN"},
     "HANGSENG": {"name": "Hang Seng", "symbol": "^HSI", "currency": "HKD", "region": "HK"},

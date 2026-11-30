@@ -431,7 +431,7 @@ def _exchange_calendar_day(ticker: str, local_day: date) -> dict:
     upper = str(ticker or "").upper()
     if upper.endswith(".T") or upper == "NIKKEI225":
         return japan_equity_calendar_day(local_day)
-    if upper.endswith(KOREAN_SUFFIXES) or upper == "KOSPI":
+    if upper.endswith(KOREAN_SUFFIXES) or upper in ("KOSPI", "KOSDAQ"):
         return korea_equity_calendar_day(local_day)
     session = _exchange_session(upper)
     if session and session[0] == "America/New_York":
