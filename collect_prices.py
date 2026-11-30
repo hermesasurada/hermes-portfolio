@@ -305,14 +305,15 @@ def _run(args: argparse.Namespace) -> int:
         except Exception as exc:
             stage_errors.append("dividends")
             print(f"Stage failed: dividends: {type(exc).__name__}: {exc}")
-        update_collector_run(
-            "dividends",
-            dividend_count,
-            {
-                "split_count": split_count,
-                "stage_errors": stage_errors,
-            },
-        )
+        if not args.ticker:   # 종목 지정 실행은 배치 상태 기록을 덮지 않는다(아래 price-daily 주석)
+            update_collector_run(
+                "dividends",
+                dividend_count,
+                {
+                    "split_count": split_count,
+                    "stage_errors": stage_errors,
+                },
+            )
         print(f"Dividends-only: checked {dividend_count} tickers, updated splits for {split_count}")
         return 1 if stage_errors else 0
 
@@ -402,8 +403,11 @@ def _run(args: argparse.Namespace) -> int:
         "fetch_errors": len(errors),
         "stage_errors": stage_errors,
     }
-    update_collector_run("price-daily", saved_tickers, run_meta)
-    daily_scopes = daily_price_run_scopes(categories)
+    # --ticker로 몇 종목만 돈 수동 실행은 배치 상태(collector_runs)를 기록하지 않는다. 카테고리 없이
+    # 3종목을 받은 실행이 'price-daily:kr'을 0건으로 덮어 08:45 점검이 거짓 경보를 냈다(2026-12-01).
+    daily_scopes = [] if args.ticker else daily_price_run_scopes(categories)
+    if not args.ticker:
+        update_collector_run("price-daily", saved_tickers, run_meta)
     for scope in daily_scopes:
         scope_count = (
             saved_tickers

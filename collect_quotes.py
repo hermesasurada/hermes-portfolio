@@ -54,7 +54,8 @@ def main() -> int:
         # 받을 것도 실패한 것도 없으면(개장 전 한국 수집처럼 일부러 건너뛴 실행) 기록하지 않는다.
         # 'price' 행은 한국·해외·코인 수집기가 번갈아 덮어써서, 건너뛴 실행이 0건으로 덮으면
         # 08:45 점검이 '가격 수집 결과 0건'으로 거짓 경보를 냈다(2026-09-30). 실패는 errors로 남는다.
-        if cache_entries or errors:
+        # --ticker 수동 실행도 기록하지 않는다 — 배치 상태를 몇 종목 결과로 덮는다(2026-12-01, collect_prices와 같은 규칙).
+        if (cache_entries or errors) and not args.ticker:
             meta = {"categories": categories, "errors": len(errors)}
             update_collector_run("price", len(cache_entries), meta)
             scopes = price_run_scopes(categories)
@@ -78,7 +79,8 @@ def main() -> int:
                 for ticker in watch.get(category, [])
             })
             updated = refresh_technical_stats_cache(technical_tickers)
-            update_collector_run(technical_run_name, updated)
+            if not args.ticker:
+                update_collector_run(technical_run_name, updated)
             print(f"Updated {updated} technical stats")
 
         print(f"Snapshot updated {len(fetched)} tickers / {row_count} rows")

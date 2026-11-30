@@ -90,7 +90,7 @@
 - 미국 종목은 Polygon 상장일(`ticker_listing_dates`, 종목당 한 번) 이전 배당을 버린다(티커 재사용 종목).
 - 재무지표 원천(2026-11-21 사용자 승인): 해외는 야후 info(`YFINANCE_PROFILE_FIELDS`), **한국 개별주도 야후 info를 함께 받아 네이버 원본 안 `yahoo_info`에 담는다**(이익률·성장·부채·FCF·유동비율·순현금·EV/EBITDA·P/S·PEG·기관보유 — 시총·P/E·P/B·배당은 네이버 그대로). 추가 지표 EV/EBITDA·P/S·PEG·유동비율·순현금(totalCash−totalDebt, 재무통화)·ETF 운용보수(미국 야후 `netExpenseRatio`, 한국 네이버 ETF 기본정보 `totalFee` → 원본 안 `etf_total_fee`). 보조 원천 실패는 네이버 값을 깨지 않는다. 표에서는 밸류 묶음 끝(P/B 뒤)에 EV/EBITDA·P/S·PEG, 시총 뒤에 보수, 재무 묶음(FCF 뒤)에 유동비율·순현금 — 계좌표 76열. 순현금은 스크리닝 제외(통화가 종목마다 다름).
 - FX 환율은 `prices.fx_rates()` 단일 정본, 야후 심볼은 `fx_yahoo_symbol()` — 손수 사전 금지.
-- 수집 스크립트는 `collector_lock` 필수. 일부러 건너뛴 실행(09시 이전 한국)은 `collector_runs`를 기록하지 않는다.
+- 수집 스크립트는 `collector_lock` 필수. 일부러 건너뛴 실행(09시 이전 한국)은 `collector_runs`를 기록하지 않는다. `--ticker`로 몇 종목만 돈 수동 실행(`collect_prices.py`·`collect_quotes.py`)도 기록하지 않는다 — 카테고리 없이 3종목을 받은 실행이 `price-daily:kr`을 0건으로 덮어 08:45 점검이 거짓 경보를 냈다(2026-12-01). 테스트 `test_collector_ticker_runs.py`.
 - **한국 휴장 달력(`korean_exchange_holidays`)이 틀리면 데이터가 오염된다**(개장일을 휴장으로 보면 직전 거래일 행을 덮어씀). 대체공휴일: 설날·추석은 일요일·겹침만, 나머지 공휴일은 토·일·겹침. 근로자의 날(5/1)은 KRX 휴장이되 대체 없음. `dividend_schedule`도 이 달력 하나를 쓴다(자체 목록 금지). 테스트 `test_korean_substitute_holidays_follow_public_holiday_rules`, `test_korean_calendar_closes_on_labor_day_*`.
 - 평일 09시 이전 한국 실시간 시세는 기록하지 않는다(코스피 개장 전 예상지수). 코스피 일봉은 야후 ^KS11 우선, FDR은 백필만.
 - 가격 정체 점검은 같은 거래소가 함께 멈추면 휴장으로 본다(`stale_price_rows`, 12일 초과면 경보).
