@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+# 순서 = 중요도(2026-11-30 사용자 지시) — 관심목록 '환율' 그룹 기본 순서가 이 순서를 따른다.
+# 보유 노출이 큰 달러·엔·유로 → 한국 최대 교역국 위안 → 나머지는 세계 외환 거래 비중 순.
 FX_TICKERS = (
-    "USDKRW", "EURKRW", "JPYKRW", "CNYKRW", "TWDKRW",
-    "GBPKRW", "CHFKRW", "CADKRW", "AUDKRW", "SGDKRW", "HKDKRW",
+    "USDKRW", "JPYKRW", "EURKRW", "CNYKRW",
+    "GBPKRW", "CHFKRW", "AUDKRW", "CADKRW", "HKDKRW", "SGDKRW", "TWDKRW",
 )
 FX_NAMES = {
     "USDKRW": "달러/원",

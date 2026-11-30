@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 
+from .constants import FX_TICKERS
 from .db import connect
 from .paths import KST
 from .tickers import asset_class, ticker_currency
@@ -315,6 +316,12 @@ def load_interest_watchlists() -> dict:
                 "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
             }
         )
+    fx_rank = {ticker: index for index, ticker in enumerate(FX_TICKERS)}
+    for row in groups:
+        # '환율' 그룹은 종목 순서를 옮길 수 없어 기본 순서 = 중요도(FX_TICKERS 순서, 2026-11-30 사용자 지시).
+        # 목록에 없는 통화는 뒤에 원래 순서대로.
+        if row["name"] == SPECIAL_GROUP_BY_CATEGORY["fx"] and int(row["id"]) in by_group:
+            by_group[int(row["id"])].sort(key=lambda item: fx_rank.get(str(item["ticker"]).upper(), len(fx_rank)))
     result_groups = [
         {
             "id": int(row["id"]),
