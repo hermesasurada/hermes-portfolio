@@ -83,11 +83,6 @@ MARKET_INDEXES = {
     "DAX": {"name": "DAX", "symbol": "^GDAXI", "currency": "EUR", "region": "DE"},
     "CAC40": {"name": "CAC 40", "symbol": "^FCHI", "currency": "EUR", "region": "FR"},
     "EUROSTOXX50": {"name": "Euro Stoxx 50", "symbol": "^STOXX50E", "currency": "EUR", "region": "EU"},
-    # 원자재 선물(2026-12-01, td 9588 "금/은/구리 티커칩") — td·xw·wm 원자재 칩 시세용. 지수와 같은 경로로 수집한다.
-    # region CMDTY는 거래 시간표(INDEX_REGION_SESSIONS)에 없어 거의 24시간 도는 선물을 장 마감으로 표시하지 않는다(주말만 휴장).
-    "GOLD": {"name": "금 선물", "symbol": "GC=F", "currency": "USD", "region": "CMDTY"},
-    "SILVER": {"name": "은 선물", "symbol": "SI=F", "currency": "USD", "region": "CMDTY"},
-    "COPPER": {"name": "구리 선물", "symbol": "HG=F", "currency": "USD", "region": "CMDTY"},
 }
 
 # 외부 사이트 조회용 브라우저 User-Agent — 모듈마다 복제돼 있던 문자열의 정본
