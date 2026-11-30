@@ -1,7 +1,9 @@
 const fmt = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
 const fmt2 = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 });
 const fmt1 = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const lowPriceFmt = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// 가격 자릿수(2026-11-30 사용자 지시 — 종목 전광판과 같게): 원·엔은 정수, 그 밖의 통화는 값 크기와 무관하게 소수 첫째 자리.
+// 예전엔 100 이하 가격만 둘째 자리였다. 둘째 자리는 촘촘한 차트 눈금(간격 0.1 미만)에만 쓴다(`chartAxisMoney`).
+const priceFineFmt = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // 퍼센트 자릿수 규칙(2026-11-20 사용자 승인 — 디자인 재검토 01): 끝자리 0을 자르지 않는다. 등락률·배당율은 소수 둘째 자리,
 // 열마다 정한 자릿수(기간 수익률 0~1자리 등)는 값과 무관하게 그대로 — 3.3%·2.43%가 한 열에 섞여 소수점이 어긋나던 것을 막는다.
 // 방향은 어디서나 ▲▼(보합 →) + 색. 부호(−/+)·↑↓로 방향을 적지 않는다(툴팁 문장은 예외).
@@ -81,15 +83,15 @@ function money(v, cur) {
   }[cur] || "";
   return prefix + fmt.format(v);
 }
-function unitPriceNumberText(v, defaultFormatter = fmt1) {
+function unitPriceNumberText(v, formatter) {
   const number = Number(v);
   if (!Number.isFinite(number)) return "-";
-  return (Math.abs(number) <= 100 ? lowPriceFmt : defaultFormatter).format(number);
+  return formatter.format(number);
 }
-function unitMoney(v, cur, ticker = "") {
+function unitMoney(v, cur, ticker = "", formatter = null) {
   if (v == null) return '<span class="missing">조회불가</span>';
   if (String(ticker).toUpperCase() === "BTC") return `₩${fmt.format(Number(v) / 1000)}K`;
-  const text = unitPriceNumberText(v, cur === "KRW" || cur === "JPY" ? fmt : fmt1);
+  const text = unitPriceNumberText(v, formatter || (cur === "KRW" || cur === "JPY" ? fmt : fmt1));
   if (cur === "KRW") return text + "원";
   if (cur === "USD") return "$" + text;
   if (cur === "EUR") return "€" + text;

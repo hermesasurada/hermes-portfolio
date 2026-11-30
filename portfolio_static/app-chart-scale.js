@@ -4,6 +4,13 @@ function chartMoney(value, currency, ticker = "") {
   return unitMoney(value, currency, ticker).replace(/<[^>]+>/g, "");
 }
 
+// 차트 눈금: 간격이 0.1보다 촘촘하면(저가 종목의 좁은 구간) 소수 첫째 자리로는 눈금끼리 같은 글자가 되므로 둘째 자리.
+function chartAxisMoney(value, currency, ticker, step) {
+  if (!Number.isFinite(value)) return "-";
+  const fine = Number.isFinite(step) && step < 0.1 && currency !== "KRW" && currency !== "JPY";
+  return unitMoney(value, currency, ticker, fine ? priceFineFmt : null).replace(/<[^>]+>/g, "");
+}
+
 function signedChartMoney(value, currency, ticker = "") {
   if (!Number.isFinite(value)) return "-";
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";

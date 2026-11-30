@@ -71,9 +71,9 @@ function attachConsensus(row) {
 // ── 셀 포매터 (관심목록 컬럼 공용) ──────────────────────────────────
 function consensusPriceText(value, currency) {
   if (value == null || !Number.isFinite(Number(value))) return "-";
-  if (Math.abs(Number(value)) <= 100) return lowPriceFmt.format(Number(value));
-  const digits = currency === "KRW" || currency === "JPY" || currency === "TWD" ? 0 : 2;
-  return Number(value).toLocaleString("ko-KR", { maximumFractionDigits: digits });
+  // 목표가도 가격 — 원·엔·대만달러는 정수, 그 밖은 소수 첫째 자리(2026-11-30, unitMoney와 같은 규칙).
+  const digits = currency === "KRW" || currency === "JPY" || currency === "TWD" ? 0 : 1;
+  return fixedDigits(value, digits);
 }
 
 function upsideText(value) {

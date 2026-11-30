@@ -131,7 +131,8 @@ function visibleScheduleEvents() {
 function scheduleEventDetail(event) {
   if (event.type === "catalyst" || event.type === "general") return esc(event.title);
   if (event.type === "earnings") return event.past ? "발표" : "발표 예정";
-  const amount = event.amount == null ? "금액 미정" : `주당 ${unitMoney(event.amount, event.currency, event.ticker)}`;
+  // 주당 배당금은 가격이 아니다 — 소수 첫째 자리로 자르면 $0.26이 $0.3이 된다(2026-11-30 가격 자릿수 변경 때 분리).
+  const amount = event.amount == null ? "금액 미정" : `주당 ${dividendMoneyText(event.amount, event.currency)}`;
   if (event.type === "dividend_base") return `${event.baseKind === "ex" ? "배당락" : "기준일"} · ${amount}`;
   return `${event.past ? "지급" : "지급 예정"} · ${amount}`;
 }

@@ -1749,6 +1749,7 @@ function renderLineChart(payload) {
   const latestRsi = [...points].reverse().map(point => Number(point.rsi)).find(value => Number.isFinite(value));
   const currentRsiY = Number.isFinite(latestRsi) ? rsiYFor(latestRsi) : null;
   const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
+  const yTickStep = scale.ticks.slice(1).reduce((min, value, i) => Math.min(min, Math.abs(value - scale.ticks[i])), Infinity);
   const currentPriceY = yFor(last);
   // 선 끝 이름표: 마지막 봉 오른쪽에 자리가 있을 때만(일목 선행 26봉 자리가 있으면 생긴다).
   // 자리가 없으면 오른쪽 가격축과 겹치므로 붙이지 않는다 — 그땐 위 범례 칩으로 구분한다.
@@ -1861,7 +1862,7 @@ function renderLineChart(payload) {
       ${futureCount ? `<text class="chart-x-label" x="${xFor(points.length - 1 + futureCount / 2).toFixed(2)}" y="${pad.top + 14}" text-anchor="middle">선행 26봉</text>` : ""}
       ${yTicks.map(tick => `
         <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
-        <text class="chart-y-label" x="${width - 6}" y="${(tick.y + 4).toFixed(2)}">${esc(chartMoney(tick.value, payload.currency, payload.ticker))}</text>
+        <text class="chart-y-label" x="${width - 6}" y="${(tick.y + 4).toFixed(2)}">${esc(chartAxisMoney(tick.value, payload.currency, payload.ticker, yTickStep))}</text>
       `).join("")}
       ${vGrid.ticks.map(tick => `
         <line class="chart-grid perf-vgrid" x1="${tick.x.toFixed(2)}" x2="${tick.x.toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
