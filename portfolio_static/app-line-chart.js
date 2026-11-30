@@ -27,6 +27,14 @@ function chartPayloadExtent(payloads, common = false) {
   };
 }
 
+// 신규 상장 종목(전체 이력이 한 달 미만)은 봉을 플롯 폭에 늘려 그리지 않는다 — 한 달 거래일(22칸)
+// 간격으로 왼쪽부터 채우고 남는 오른쪽은 비워 둔다(2026-12-01 사용자 지시). 이력이 한 달을 넘으면 평소처럼 늘린다.
+const CHART_NEW_LISTING_SLOTS = 22;
+function chartMinSlotCount(payload) {
+  const extent = chartPayloadExtent([payload]);
+  return !extent || extent.months < 1 ? CHART_NEW_LISTING_SLOTS : 0;
+}
+
 function chartRangeUnavailable(range, extent) {
   if (!range || !extent || range.all || range.key === "cmax" || range.key === "custom") return false;
   if (range.days) return false;   // 1주는 이력이 며칠뿐인 신규 상장 종목에서도 고를 수 있다
@@ -1636,15 +1644,17 @@ function renderLineChart(payload) {
   const range = max - min || Math.max(1, Math.abs(max));
   const logMax = useLog ? Math.log10(max) : 0;
   const logSpan = useLog ? ((Math.log10(max) - Math.log10(min)) || 1) : 1;
-  const candleWidth = Math.max(.75, Math.min(compactChart ? 10 : 8, plotW / Math.max(1, points.length + futureCount) * .68));
+  const slotCount = Math.max(points.length + futureCount, chartMinSlotCount(payload));
+  const candleWidth = Math.max(.75, Math.min(compactChart ? 10 : 8, plotW / Math.max(1, slotCount) * .68));
   // 캔들 중심을 플롯 경계에 두면 clipPath가 몸통 절반을 잘라낸다. 캔들
   // 모드에서만 몸통 바깥으로 약 8 viewBox 단위의 숨 쉴 여백을 확보한다.
   const candleInset = chartType === "candle" ? Math.max(10, candleWidth / 2 + 8) : 0;
   const xStart = pad.left + candleInset;
   // Reserve future space even while hidden: visibility toggles never move price.
-  const xSpan = Math.max(1, plotW - candleInset * 2) * (points.length - 1) / (points.length - 1 + futureCount);
+  // 신규 상장은 slotCount가 봉 수보다 커서 봉이 왼쪽부터 한 칸씩 놓인다(chartMinSlotCount).
+  const xSpan = Math.max(1, plotW - candleInset * 2) * (points.length - 1) / Math.max(1, slotCount - 1);
   const xFor = index => points.length === 1
-    ? pad.left + plotW / 2
+    ? (slotCount > 1 ? xStart : pad.left + plotW / 2)
     : xStart + index / (points.length - 1) * xSpan;
   // Preserve the original body width unless neighbors would touch. Account for
   // the non-scaling .65px outline and leave only a .2px visible gap.
@@ -1803,7 +1813,9 @@ function renderLineChart(payload) {
   );
   const currentPriceLabel = chartMoney(last, payload.currency, payload.ticker);
   const vGrid = indexedChartVerticalGrid(points, xFor, chartRange);
-  const labelEvery = Math.max(1, Math.ceil(vGrid.ticks.length / 8));
+  // 날짜 라벨은 플롯 폭에 8개 안팎 — 신규 상장으로 봉이 왼쪽 일부만 차지하면 그 비율만큼 줄인다(겹침 방지).
+  const usedSlotShare = (points.length + futureCount) / slotCount;
+  const labelEvery = Math.max(1, Math.ceil(vGrid.ticks.length / Math.max(1, 8 * usedSlotShare)));
   const markers = chartTransactions.map((tx, index) => {
     const pointIndex = nearestPointIndex(points, tx.date);
     const x = xFor(pointIndex);

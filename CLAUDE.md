@@ -74,6 +74,7 @@
 - 기준선 예상경로: 서버 `_kijun_flat_projection` → `ichi_kijun_flat`, 현재가에 닿는 봉에 'N거래일 뒤'.
 - 차트 컨트롤: 980px 이하 두 줄(1줄 형태·단위·기간·매수·매도·?, 2줄 보조지표·이동평균선), 버튼 26px. '?'는 `#chartHelpModal`, **설명 문구는 개조식 명사형**. 모바일 CSS 테스트는 `h.mediaBlocks(css, '(max-width: 980px)')`로 블록 전부를 읽는다.
 - 개별종목 지표판(2026-11-20 디자인 재검토 03): 지표를 일곱 묶음(밸류에이션·배당·수익성·성장·재무·수급·기술 지표·기간 수익률·추세·위험)으로 나누고 묶음이 바뀌는 자리에 제목 줄(`.cstat-head`). 묶음 이름은 `chartStatMetricRows` 각 행의 첫 칸. 열 나누기는 `splitStatColumns`(제목이 열 끝에 홀로 남지 않게) — PC 4열, 모바일·레일 2열 각각 계산하고 2열 전용 빈 칸은 `.m-filler`. 열·행 끝 테두리는 nth-child가 아니라 `pc-col-end`·`pc-row-end` 클래스. 테스트 `test_chart_stat_groups.js`.
+- 신규 상장 종목(전체 이력 한 달 미만)은 봉을 플롯 폭에 늘리지 않고 22칸(한 달 거래일) 간격으로 왼쪽부터 채운다(2026-12-01 사용자 지시, `chartMinSlotCount` → `slotCount`). 날짜 라벨도 봉이 차지한 비율만큼 성기게(`usedSlotShare`). 이력이 한 달을 넘으면 평소처럼 늘린다. 테스트 `test_chart_new_listing_fill.js`.
 - 환율 차트는 BB·일목·이평선 사용 안 함(`chartOverlaysApply`, 컨트롤은 disabled). 테스트 `test_fx_chart_overlays.js`.
 - 차트 기간 `1W`(2026-11-24 사용자 지시): 기간 선택창 맨 앞. `chartRanges`의 `days: 7`(나머지는 `months`), 서버는 `charts.CHART_RANGE_DAYS`. 세로 격자는 `day` 단위 — 종목 차트는 거래일마다 한 줄(`indexedChartVerticalGrid`), 성과·비교 차트는 달력 날짜마다. 신규 상장 종목에서도 막지 않는다. 테스트 `test_chart_range_week.js`.
 - 가격축 눈금은 `denseLowerChartScale(values, target, max)`(PC 9/11, 좁은 화면 7/8). 테스트 `test_chart_axis_density.js`.
