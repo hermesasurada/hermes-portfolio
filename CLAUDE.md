@@ -85,7 +85,7 @@
 - RSI 칸 높이는 가격 칸의 보조(모바일 126·PC 67). 끝 눈금이 30·50·70과 15 이내면 숫자 생략, 현재값 표시와 겹치는 눈금 숫자도 생략.
 
 ## 데이터 정합성 (backend)
-- `daily_prices.close`는 raw 종가(`auto_adjust=False`). 분할 보정은 `stock_splits` 비율로 옛 스케일 연속 구간만. 스파이크 가드는 '튀었다 복귀'만 제거, 이력 맨 앞 1~5행 다른 스케일은 제거, 스케일 변화 뒤에도 검사 계속. 분할 보정은 거래량(×)·adj_close(÷)도 맞춘다.
+- `daily_prices.close`는 raw 종가(`auto_adjust=False`). **한국 종목도 실제 종가**(2026-12-01): FDR(네이버)은 과거를 분배금·배당 반영 수정주가로 주므로 `kr_raw_prices`가 되돌린다 — 이력 백필(`fetch_history_rows`)은 야후 원래 종가와의 비율을 배당락일 구간별 중앙값으로 구해 나누고(야후는 하루 밀린 날이 섞여 값을 직접 쓰지 않는다), 일배치(최근 7일 재저장)는 창 안 배당락일 이전 행을 버린다. 일괄 보정은 `scripts/repair_kr_raw_prices.py`(기본 dry-run, 다시 돌리면 0행). 테스트 `test_kr_raw_prices.py`. 분할 보정은 `stock_splits` 비율로 옛 스케일 연속 구간만. 스파이크 가드는 '튀었다 복귀'만 제거, 이력 맨 앞 1~5행 다른 스케일은 제거, 스케일 변화 뒤에도 검사 계속. 분할 보정은 거래량(×)·adj_close(÷)도 맞춘다.
 - 분할 조회는 야후 `period=max`. 갓 상장 종목은 야후가 max를 거부하고 yfinance가 AttributeError를 내므로 1년 창으로 다시 보고 '분할 없음'일 때만 받아들인다(2026-11-20 ANT, `fetch_yahoo_stock_splits`). 테스트 `test_split_fetch_new_listing.py`.
 - 야후가 분할 없이 가격만 바꾼 경우(1321.T) `stock_splits`에 `source='manual'`로 넣는다. 수동 분할은 야후 배당에도 적용되고 야후 갱신이 지우지 않는다.
 - 배당 중복 병합(`dedupe_dividend_event_rows`): 교차통화, 이종 출처 같은 금액, **같은 출처라도 금액·지급일 같고 3일 이내**, 5일 이내 정수배 분할 미반영 사본. 저장이 아니라 읽을 때 거른다.
@@ -109,7 +109,7 @@
 - 비교지수 순서 S&P 500 → 나스닥 → 코스피 → 니케이(`PERF_INDEX_META`), 색은 지수에 고정.
 - 계좌 선은 TWR. 선택 계좌 전부에 입출금이 있으면 full, 아니면 securities. **계좌별 시리즈 포인트에도 trade_cash·flow 필수.** 입출금 존재가 데이터 완전성 인증은 아니다.
 - 입출금은 만원 단위 원문 ×10,000 KRW, 계좌1 입금도 currency='KRW'. 계좌별 보정 이력(현물 증여·보정 입금·원장 대체 등)은 `docs/DECISIONS.md`.
-- **배당은 성과에 넣는다**(2026-12-01 사용자 지시, 09-05 '넣지 않는다' 번복): 세후 배당을 **공시된 지급일에 받았다고 가정**해 스냅샷 `dividend_krw`·`dividend_fixed_krw`(누계)에 쌓고, 시간가중 지수에서 외부 흐름이 아닌 **수익**으로 센다(`performance_dividends.account_dividend_payments` → `build_account_series` → `twr_index`의 `dividend`). 수량은 배당락일 전날 보유분(평가와 같은 역산 포지션), 세율은 배당 화면과 같은 `_tax_rate`, 미조정 소스의 분할 전 배당은 원장 단위로 나누고, 이중 저장은 `dedupe_dividend_event_rows`로 거른다. 지급일이 없으면 일본 추정 지급일·한국 월분배 익월 2영업일·그 외 배당락일. 응답 `dividends_included` → 요약 띠 기준 글자 '배당 포함(세후)'. **비교지수는 가격 지수 그대로**(배당 없음). 검산 현금잔고 = flow + trade_cash + dividend. 배당 이벤트가 바뀌면 다음 일배치 재계산에서 반영된다. 테스트 `test_performance_dividends.py`.
+- **배당은 성과에 넣는다**(2026-12-01 사용자 지시, 09-05 '넣지 않는다' 번복): 세후 배당을 **공시된 지급일에 받았다고 가정**해 스냅샷 `dividend_krw`·`dividend_fixed_krw`(누계)에 쌓고, 시간가중 지수에서 외부 흐름이 아닌 **수익**으로 센다(`performance_dividends.account_dividend_payments` → `build_account_series` → `twr_index`의 `dividend`). 수량은 배당락일 전날 보유분(평가와 같은 역산 포지션), 세율은 배당 화면과 같은 `_tax_rate`, 미조정 소스의 분할 전 배당은 원장 단위로 나누고, 이중 저장은 `dedupe_dividend_event_rows`로 거른다. 지급일이 없으면 일본 추정 지급일·한국 월분배 익월 2영업일·그 외 배당락일. 응답 `dividends_included` → 요약 띠 기준 글자 '배당 포함(세후)'. **비교지수는 가격 지수 그대로**(배당 없음). 검산 현금잔고 = flow + trade_cash + dividend. 한국 종목 가격이 수정주가였던 동안(~2026-12-01)은 분배금이 두 번 들어갔다 — 일봉을 실제 종가로 고쳐 해소. 배당 이벤트가 바뀌면 다음 일배치 재계산에서 반영된다. 테스트 `test_performance_dividends.py`.
 - `scripts/repair_transaction_split_units.py`는 청산 거래 전용 수동 도구(기본 dry-run, 대상 7종목: LCID·ETHU·SSO·USD·TQQQ + 2026-12-01 BITO·SOXX). **청산한 뒤에 분할·병합이 생기면 원장이 옛 단위로 남아** 그 보유 구간 평가가 틀어진다(BITO 2배, SOXX 1/3) — 새 사례는 대상 목록에 더해 dry-run부터. 앞선 분할까지만 손으로 맞춘 행은 뒤쪽 분할만 적용한다(맞는 조합이 하나일 때만).
 
 ## 외부 서비스·운영

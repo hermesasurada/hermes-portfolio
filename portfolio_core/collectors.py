@@ -101,7 +101,22 @@ def fetch_kr_price(ticker: str, history_start: str | None = None) -> CollectedPr
         return None
     recent = _rows_from_frame(df, tail=7)
     price_date, price = recent[-1]["date"], recent[-1]["close"]
+    # FDR은 배당락일 전 날짜를 수정주가로 깎아 준다 — 이미 실제 종가로 저장된 지난 행을 덮지 않게
+    # 창 안 배당락일 이전 행은 버린다(kr_raw_prices, 2026-12-01). 오늘 값은 늘 실제 종가다.
+    recent = _kr_recent_without_adjusted(ticker, recent, price_date)
     return CollectedPrice(ticker, price, "KRW", "fdr", price_date, recent)
+
+
+def _kr_recent_without_adjusted(ticker: str, recent: list[dict[str, Any]], today: str) -> list[dict[str, Any]]:
+    from .db import connect
+    from .kr_raw_prices import drop_rows_before_latest_ex_date
+
+    try:
+        with connect() as conn:
+            return drop_rows_before_latest_ex_date(conn, ticker, recent, today)
+    except Exception as exc:   # 배당 표를 못 읽어도 오늘 값 수집은 막지 않는다
+        print(f"[kr-raw] {ticker}: ex-date check failed ({type(exc).__name__}) — keeping today only")
+        return [row for row in recent if row["date"] == today] or recent[-1:]
 
 
 def fetch_history_rows(category: str, ticker: str, period: str = "10y") -> list[dict[str, Any]]:
@@ -121,7 +136,17 @@ def fetch_history_rows(category: str, ticker: str, period: str = "10y") -> list[
         if df is None or df.empty or "Close" not in df:
             return []
         df = df.dropna(subset=["Close"])
-        return _rows_from_frame(df)
+        # FDR 과거 이력은 수정주가 — 야후 배율로 실제 종가로 되돌린다(kr_raw_prices, 2026-12-01).
+        from .db import connect
+        from .kr_raw_prices import raw_kr_history_rows
+
+        rows = _rows_from_frame(df)
+        try:
+            with connect() as conn:
+                return raw_kr_history_rows(conn, ticker, rows)
+        except Exception as exc:
+            print(f"[kr-raw] {ticker}: unadjust failed ({type(exc).__name__}: {exc}) — keeping FDR rows")
+            return rows
 
     if category == "crypto":
         meta = CRYPTO_MARKETS.get(str(ticker or "").strip().upper())
