@@ -51,3 +51,23 @@ const js = fs.readFileSync(path.join(root, 'app-charts.js'), 'utf8');
 assert.match(js, /esc\(pctChartLabel1\(label\.shown\)\)/);
 assert.match(js, /ct-pct \$\{cls\}">\$\{esc\(pctChartLabel1\(point\.close\)\)\}/);
 console.log('performance return mode: cumulative/annual summary, short-period fallback passed');
+
+// 호버 툴팁(2026-12-01 사용자 지시): 평가액은 날짜 아래 별도 줄, 이름·%는 한 격자(가장 긴 이름 옆에 %).
+{
+  const t = day('2026-12-01');
+  const tip = ctx.performanceTooltipHtml([
+    {key: 'portfolio', name: '선택 계좌', color: 'var(--brand)', amount: true, points: [{date: '2026-12-01', close: 10, value: 1_657_000_000, time: t}]},
+    {key: 'portfolio-fixed', name: '선택 계좌 · 고정환율', color: 'var(--brand)', fixed: true, points: [{date: '2026-12-01', close: 5, value: 1, time: t}]},
+    {key: 'SP500', name: 'S&P 500', color: '#c026d3', points: [{date: '2026-12-01', close: -2, time: t}]},
+  ], t, '2026-12-01');
+  const amountsAt = tip.indexOf('perf-tt-amounts'), gridAt = tip.indexOf('perf-tt-grid');
+  assert.ok(tip.indexOf('ct-date') < amountsAt && amountsAt < gridAt, '날짜 → 평가액 → 수익률 격자 순서');
+  assert.match(tip, /perf-tt-amount"><span style="color:var\(--brand\)">선택 계좌<\/span><b>16\.57억<\/b>/);
+  assert.equal((tip.match(/perf-tt-amount"/g) || []).length, 1, '금액은 금액이 있는 선만(고정환율·지수 제외)');
+  assert.equal((tip.match(/class="perf-tooltip-row/g) || []).length, 3);
+  assert.doesNotMatch(tip, /ct-value/, '수익률 줄에는 금액 칸이 없다');
+  const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.match(css, /\.perf-tt-grid \{ display: grid; grid-template-columns: max-content max-content;/);
+  assert.match(css, /\.compare-tooltip \.perf-tooltip-row \{ display: contents; \}/);
+}
+console.log('performance tooltip: amount row on top, compact name/% grid passed');

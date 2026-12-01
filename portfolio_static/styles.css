@@ -4054,6 +4054,14 @@ tr:hover .fav-star,
 .perf-fx-toggle.active.unavailable {
   color: var(--muted);
 }
+/* 성과 툴팁(2026-12-01): 날짜 → 평가액 줄 → 이름·% 격자. 행은 display: contents라 모든 줄이 한 격자의 두 칸을 공유해
+   %가 가장 긴 이름 바로 옆에 정렬된다(줄마다 따로 격자면 금액 칸 때문에 %가 오른쪽 끝으로 밀렸다). */
+.compare-tooltip .perf-tt-amounts { margin-bottom: 6px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+.compare-tooltip .perf-tt-amount { display: flex; align-items: baseline; gap: 8px; line-height: 1.6; }
+.compare-tooltip .perf-tt-amount span { font-weight: 600; }
+.compare-tooltip .perf-tt-amount b { margin-left: auto; color: var(--ink); font-weight: 700; }
+.compare-tooltip .perf-tt-grid { display: grid; grid-template-columns: max-content max-content; column-gap: 14px; line-height: 1.75; }
+.compare-tooltip .perf-tooltip-row { display: contents; }
 .perf-tooltip-row.fixed .ct-name small {
   margin-left: 4px;
   font-size: 10px;
@@ -4135,21 +4143,6 @@ tr:hover .fav-star,
   align-items: center;
   column-gap: 8px;
   line-height: 1.75;
-}
-/* 로고 없는 성과 차트 행: 이름 + % + 선택계좌 환산금액 */
-.compare-tooltip .ct-row.simple {
-  display: grid;
-  grid-template-columns: minmax(84px, auto) auto;
-  justify-content: stretch;
-  column-gap: 12px;
-}
-.compare-tooltip .ct-row.simple.with-value {
-  grid-template-columns: minmax(84px, auto) auto auto;
-}
-.compare-tooltip .ct-row.simple .ct-value {
-  text-align: right;
-  color: var(--muted);
-  font-weight: 700;
 }
 .compare-tooltip .ct-logo {
   width: 18px;

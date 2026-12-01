@@ -363,17 +363,7 @@ function bindPerformanceHover(series, geometry) {
         dot.style.display = "none";
       }
     });
-    const rows = series.map(item => {
-      const point = nearestChartPoint(item.points, targetTime);
-      if (!point) return "";
-      const { cls } = changeDirection(point.close);
-      const value = item.amount ? performanceValueText(point) : "";
-      const nameHtml = item.fixed
-        ? `<span class="ct-name perf-fixed-name" style="color:${item.color}">${esc(item.name.replace(/ · 고정환율$/, ""))}<small>고정환율</small></span>`
-        : `<span class="ct-name" style="color:${item.color}">${esc(item.name)}</span>`;
-      return `<div class="ct-row simple perf-tooltip-row${item.amount ? " with-value" : ""}${item.fixed ? " fixed" : ""}">${nameHtml}<span class="ct-pct ${cls}">${esc(pctChartLabel1(point.close))}</span><span class="ct-value">${esc(value)}</span></div>`;
-    }).join("");
-    tooltip.innerHTML = `<div class="ct-date">${esc(chartFullDateLabel(dateText))}</div>${rows}`;
+    tooltip.innerHTML = performanceTooltipHtml(series, targetTime, dateText);
     tooltip.classList.remove("hidden");
     placeChartHoverTooltip(tooltip, canvas, rect, geometry, x);
   };
@@ -382,6 +372,29 @@ function bindPerformanceHover(series, geometry) {
     hoverGroup.classList.add("hidden");
     tooltip.classList.add("hidden");
   });
+}
+
+// 성과 호버 툴팁(2026-12-01 사용자 지시): 평가액은 날짜 아래 별도 줄로 올리고, 아래 수익률 표는 이름·% 두 칸을
+// 한 격자로 묶어 %가 가장 긴 이름 바로 옆에 붙는다 — 예전엔 줄마다 따로 격자라 금액 칸 때문에 %가 오른쪽 끝으로 밀렸다.
+function performanceTooltipHtml(series, targetTime, dateText) {
+  const amounts = [];
+  const rows = [];
+  series.forEach(item => {
+    const point = nearestChartPoint(item.points, targetTime);
+    if (!point) return;
+    if (item.amount) {
+      const value = performanceValueText(point);
+      if (value) amounts.push(`<div class="perf-tt-amount"><span style="color:${item.color}">${esc(item.name)}</span><b>${esc(value)}</b></div>`);
+    }
+    const { cls } = changeDirection(point.close);
+    const nameHtml = item.fixed
+      ? `<span class="ct-name perf-fixed-name" style="color:${item.color}">${esc(item.name.replace(/ · 고정환율$/, ""))}<small>고정환율</small></span>`
+      : `<span class="ct-name" style="color:${item.color}">${esc(item.name)}</span>`;
+    rows.push(`<div class="perf-tooltip-row${item.fixed ? " fixed" : ""}">${nameHtml}<span class="ct-pct ${cls}">${esc(pctChartLabel1(point.close))}</span></div>`);
+  });
+  return `<div class="ct-date">${esc(chartFullDateLabel(dateText))}</div>`
+    + (amounts.length ? `<div class="perf-tt-amounts">${amounts.join("")}</div>` : "")
+    + `<div class="perf-tt-grid">${rows.join("")}</div>`;
 }
 
 function renderPerformanceChart(payload) {
