@@ -149,6 +149,7 @@ function initCashFlowsModal() {
   document.getElementById("cashFlowsAdd").addEventListener("click", () => {
     if (!fullMatrix) return;
     entryForm.reset();
+    setCashFlowSide("deposit");   // hidden input은 reset으로 돌아가지 않는다
     const accountInput = document.getElementById("cashFlowAccount");
     accountInput.innerHTML = fullMatrix.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.memberName || "")} · ${esc(a.name)}</option>`).join("");
     if (selectedIds?.size === 1) accountInput.value = [...selectedIds][0];
@@ -157,6 +158,18 @@ function initCashFlowsModal() {
     entryStatus.textContent = "";
     entryModal.showModal();
     document.getElementById("cashFlowAmount").focus();
+  });
+  // 입출금 구분은 드롭다운 대신 토글 버튼(2026-12-01 사용자 지시) — 값은 hidden #cashFlowSide.
+  function setCashFlowSide(side) {
+    const value = side === "withdrawal" ? "withdrawal" : "deposit";
+    document.getElementById("cashFlowSide").value = value;
+    document.querySelectorAll(".cash-flow-side-toggle .seg-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.side === value);
+      btn.setAttribute("aria-pressed", String(btn.dataset.side === value));
+    });
+  }
+  document.querySelectorAll(".cash-flow-side-toggle .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => setCashFlowSide(btn.dataset.side));
   });
   document.getElementById("cashFlowEntryClose").addEventListener("click", () => { if (!saving) entryModal.close(); });
   entryModal.addEventListener("cancel", e => { if (saving) e.preventDefault(); });

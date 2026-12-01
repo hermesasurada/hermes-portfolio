@@ -598,7 +598,7 @@
         <div class="field"><label for="cashFlowAccount">계좌</label><select id="cashFlowAccount" required></select></div>
         <div class="cash-flow-entry-row">
           <div class="field"><label for="cashFlowDate">일자</label><input id="cashFlowDate" type="date" required></div>
-          <div class="field"><label for="cashFlowSide">구분</label><select id="cashFlowSide"><option value="deposit">입금</option><option value="withdrawal">출금</option></select></div>
+          <div class="field"><label id="cashFlowSideLabel">구분</label><input id="cashFlowSide" type="hidden" value="deposit"><div class="segmented cash-flow-side-toggle" role="group" aria-labelledby="cashFlowSideLabel"><button class="seg-btn active" type="button" data-side="deposit" aria-pressed="true">입금</button><button class="seg-btn" type="button" data-side="withdrawal" aria-pressed="false">출금</button></div></div>
         </div>
         <div class="field"><label for="cashFlowAmount">금액 (만원)</label><input id="cashFlowAmount" type="number" min="0.0001" step="0.0001" inputmode="decimal" placeholder="예: 6.2" required></div>
         <div class="field"><label for="cashFlowNote">메모 (선택)</label><input id="cashFlowNote" maxlength="300"></div>

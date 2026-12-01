@@ -4277,6 +4277,9 @@ tr:hover .fav-star,
 .cash-flow-entry-row { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
 .cash-flow-entry-fields .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .cash-flow-entry-fields input, .cash-flow-entry-fields select { width: 100%; min-width: 0; box-sizing: border-box; }
+/* 입출금 구분 토글(2026-12-01) — 높이는 옆 일자 입력에 맞춘다. 선택색은 공통 토글색(입출금에 상승·하락 색 금지) */
+.cash-flow-side-toggle { display: flex; width: 100%; height: auto; align-self: stretch; flex: 1 1 auto; box-sizing: border-box; }
+.cash-flow-side-toggle .seg-btn { flex: 1 1 0; height: auto; align-self: stretch; }
 #cashFlowAmount, #cashFlowDate { font-family: var(--chart-num-font); }
 #cashFlowEntryStatus { font-size: 12px; color: var(--muted); }
 .cash-flows-year-nav { display: flex; align-items: center; gap: 6px; }

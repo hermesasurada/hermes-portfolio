@@ -83,13 +83,37 @@ assert.match(popup, /id="cashFlowsPrevYear"/);
 assert.match(popup, /id="cashFlowsNextYear"/);
 // Initialization must work with only the controls still present in the page.
 const ids = [...page.matchAll(/id="([^"]+)"/g)].map(match => match[1]);
+const elements = new Map();
+const sideButtons = ['deposit', 'withdrawal'].map(side => ({
+  dataset: { side }, attrs: {}, classes: new Set(side === 'deposit' ? ['active'] : []), handlers: {},
+  classList: { toggle(name, on) { on ? this.owner.classes.add(name) : this.owner.classes.delete(name); } },
+  setAttribute(name, value) { this.attrs[name] = value; },
+  addEventListener(type, fn) { this.handlers[type] = fn; },
+}));
+sideButtons.forEach(btn => { btn.classList.owner = btn; });
 context.document = {
   getElementById(id) {
     assert.ok(ids.includes(id), `Missing element: ${id}`);
-    return { addEventListener() {} };
+    if (!elements.has(id)) elements.set(id, { value: '', addEventListener() {} });
+    return elements.get(id);
+  },
+  querySelectorAll(selector) {
+    assert.equal(selector, '.cash-flow-side-toggle .seg-btn');
+    return sideButtons;
   },
 };
 run("initCashFlowsModal()");
+// 입출금 구분 = 토글 버튼(2026-12-01 사용자 지시): 드롭다운 없이 hidden 값과 버튼 상태가 함께 바뀐다.
+assert.doesNotMatch(page, /<select id="cashFlowSide"/);
+assert.match(page, /<input id="cashFlowSide" type="hidden" value="deposit">/);
+assert.match(page, /class="segmented cash-flow-side-toggle"[^>]*>\s*<button class="seg-btn active" type="button" data-side="deposit"/);
+sideButtons[1].handlers.click();
+assert.equal(elements.get('cashFlowSide').value, 'withdrawal');
+assert.deepEqual([...sideButtons[1].classes], ['active']);
+assert.equal(sideButtons[0].classes.size, 0);
+assert.equal(sideButtons[1].attrs['aria-pressed'], 'true');
+sideButtons[0].handlers.click();
+assert.equal(elements.get('cashFlowSide').value, 'deposit');
 assert.equal(run("buildCashFlowsMatrix(accounts, []).rows.length"), 0);
 assert.equal(run("buildCashFlowsMatrix(accounts, []).accounts.length"), 2);
 assert.equal(run("flows[0].amount"), 100); // no input mutation
