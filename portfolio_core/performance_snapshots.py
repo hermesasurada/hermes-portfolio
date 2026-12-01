@@ -16,6 +16,9 @@
   holdings_value_krw : 그날 보유 증권 평가액
   trade_cash_krw     : 기준일 이후 누적 거래 현금(매도 +, 매수 −)
   flow_krw           : 기준일 이후 누적 외부 입출금(입금 +, 출금 −)
+  dividend_krw       : 기준일 이후 누적 세후 배당 수입(2026-12-01 사용자 지시) — 실제 입금 기록이
+                       없어 공시된 지급일에 들어왔다고 가정한다(performance_dividends.py).
+                       외부 흐름이 아니라 **수익**이다: 시간가중 지수의 분자에만 들어간다.
 
 같은 세 값을 **고정환율**로도 저장한다(*_fixed_krw). 환율은 통화별로 기준일
 환율 하나로 고정해 환율 변동을 성과에서 걷어낸 선(현지통화 수익률)을 그린다.
@@ -36,6 +39,7 @@ from collections import defaultdict
 from datetime import date
 
 from .dates import now_kst_text, today_kst
+from .performance_dividends import account_dividend_payments
 from .db import (
     connect,
     ensure_account_history_columns,
@@ -138,9 +142,11 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
 
     tickers = sorted(opening)
     prices = {ticker: _load_series(conn, ticker, since) for ticker in tickers}
+    # 세후 배당 수입(지급일, 금액, 통화) — 평가와 같은 역산 포지션·거래로 배당락일 보유분을 센다.
+    dividends = account_dividend_payments(conn, account_id, anchor, today, opening, trades)
     fx: dict[str, _Series | None] = {}
     for currency in (set(currency_of.values()) | {str(f["currency"] or "KRW").upper() for f in flows}
-                     | {account_currency}):
+                     | {account_currency} | {currency for _day, _net, currency in dividends}):
         fx[currency] = None if currency == "KRW" else _load_series(conn, FX_TICKER_FOR.get(currency, f"{currency}KRW"), since)
 
     def to_krw(amount: float, currency: str, day: str) -> float | None:
@@ -184,13 +190,19 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
     for f in flows:
         flows_by_day[str(f["flow_date"])].append(f)
 
+    dividends_by_day: dict[str, list] = defaultdict(list)
+    for pay_day, net, currency in dividends:
+        dividends_by_day[pay_day].append((net, currency))
+
     positions = dict(opening)
     trade_cash = 0.0
     flow_cash = 0.0
+    dividend_cash = 0.0
     trade_cash_fixed = 0.0
     flow_cash_fixed = 0.0
+    dividend_cash_fixed = 0.0
     out: list[dict] = []
-    pending_days = sorted(set(trades_by_day) | set(flows_by_day))
+    pending_days = sorted(set(trades_by_day) | set(flows_by_day) | set(dividends_by_day))
     pending_index = 0
     for day in days:
         # 거래일이 휴장일(캘린더 밖)이면 그 다음 캘린더 날에 반영
@@ -217,6 +229,13 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
                 amount_fixed = flow_to_fixed_krw(float(f["amount"]), flow_currency, event_day)
                 if amount_fixed is not None:
                     flow_cash_fixed += amount_fixed
+            for net, dividend_currency in dividends_by_day.get(event_day, []):
+                # 환율을 모르는 통화의 배당은 넣지 않는다(실제·고정 두 선이 같은 배당을 담게 둘 다 건너뛴다).
+                received = to_krw(net, dividend_currency, event_day)
+                received_fixed = to_fixed_krw(net, dividend_currency)
+                if received is not None and received_fixed is not None:
+                    dividend_cash += received
+                    dividend_cash_fixed += received_fixed
             pending_index += 1
         value = 0.0
         value_fixed = 0.0
@@ -238,9 +257,11 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
             "holdings_value_krw": round(value, 2),
             "trade_cash_krw": round(trade_cash, 2),
             "flow_krw": round(flow_cash, 2),
+            "dividend_krw": round(dividend_cash, 2),
             "holdings_value_fixed_krw": round(value_fixed, 2),
             "trade_cash_fixed_krw": round(trade_cash_fixed, 2),
             "flow_fixed_krw": round(flow_cash_fixed, 2),
+            "dividend_fixed_krw": round(dividend_cash_fixed, 2),
         })
     return out
 
@@ -278,11 +299,13 @@ def rebuild_account_snapshots_in_transaction(
             """
             INSERT INTO account_value_snapshots
               (account_id, date, holdings_value_krw, trade_cash_krw, flow_krw,
-               holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw, computed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw,
+               dividend_krw, dividend_fixed_krw, computed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [(account_id, r["date"], r["holdings_value_krw"], r["trade_cash_krw"], r["flow_krw"],
-              r["holdings_value_fixed_krw"], r["trade_cash_fixed_krw"], r["flow_fixed_krw"], stamp) for r in rows],
+              r["holdings_value_fixed_krw"], r["trade_cash_fixed_krw"], r["flow_fixed_krw"],
+              r["dividend_krw"], r["dividend_fixed_krw"], stamp) for r in rows],
         )
         written[account_id] = len(rows)
     return written
@@ -309,7 +332,8 @@ def load_account_snapshots(
         rows = conn.execute(
             f"""
             SELECT s.account_id, s.date, s.holdings_value_krw, s.trade_cash_krw, s.flow_krw,
-                   s.holdings_value_fixed_krw, s.trade_cash_fixed_krw, s.flow_fixed_krw, s.computed_at
+                   s.holdings_value_fixed_krw, s.trade_cash_fixed_krw, s.flow_fixed_krw,
+                   s.dividend_krw, s.dividend_fixed_krw, s.computed_at
             FROM account_value_snapshots s {clause}
             ORDER BY s.account_id, s.date
             """,
@@ -331,6 +355,8 @@ def load_account_snapshots(
             "holdings_value_fixed_krw": r["holdings_value_fixed_krw"],
             "trade_cash_fixed_krw": r["trade_cash_fixed_krw"],
             "flow_fixed_krw": r["flow_fixed_krw"],
+            "dividend_krw": r["dividend_krw"],
+            "dividend_fixed_krw": r["dividend_fixed_krw"],
         })
         computed_at = r["computed_at"] or computed_at
     return {
@@ -343,14 +369,18 @@ def load_account_snapshots(
 
 
 def twr_index(points: list[dict], basis: str) -> list[float]:
-    """시간가중 지수(첫 점 1.0). points는 날짜순 {value, trade_cash, flow}(누계).
+    """시간가중 지수(첫 점 1.0). points는 날짜순 {value, trade_cash, flow, dividend}(누계).
 
     basis="securities": 매수·매도를 전부 외부 흐름으로 간주 — 계좌 현금을 모를 때.
-        r_t = V_t / (V_{t-1} − ΔC_t) − 1,  ΔC = 그날 매도금 − 매수금 (매수면 분모가 커진다)
+        r_t = (V_t + ΔD_t) / (V_{t-1} − ΔC_t) − 1,  ΔC = 그날 매도금 − 매수금 (매수면 분모가 커진다)
     basis="full": 외부 입출금만 흐름으로 — 현금 입출금이 입력된 뒤.
-        T_t = V_t + (flow_t + trade_cash_t)   ← 기준일 현금은 0으로 두므로
+        T_t = V_t + (flow_t + trade_cash_t + dividend_t)   ← 기준일 현금은 0으로 두므로
               기준일 보유 현금은 기준일자 입금으로 넣는다는 규약
         r_t = T_t / (T_{t-1} + ΔF_t) − 1,  ΔF = 그날 외부 입출금
+
+    배당(dividend, ΔD = 그날 받은 세후 배당)은 외부 흐름이 아니라 수익이다. full에서는 계좌
+    현금에 쌓이고(그 뒤 출금하면 ΔF, 다시 사면 trade_cash로 빠진다), securities에서는 계좌
+    현금을 모르므로 받은 날의 수익으로만 센다. dividend 키가 없으면 0(가격 수익률).
 
     흐름은 **장 시작 시점**에 들어온 것으로 본다(분모). 장 마감 관례(분자에서 차감)는
     기존 자본이 작을 때 큰 매수가 들어오면 그날 산 주식의 장중 등락이 작은 기존 자본
@@ -363,17 +393,18 @@ def twr_index(points: list[dict], basis: str) -> list[float]:
         value = float(point.get("value") or 0.0)
         trade_cash = float(point.get("trade_cash") or 0.0)
         flow = float(point.get("flow") or 0.0)
-        total = value + flow + trade_cash if basis == "full" else value
+        dividend = float(point.get("dividend") or 0.0)
+        total = value + flow + trade_cash + dividend if basis == "full" else value
         if previous is not None:
-            prev_total, prev_trade, prev_flow = previous
+            prev_total, prev_trade, prev_flow, prev_dividend = previous
             if basis == "full":
                 denominator = prev_total + (flow - prev_flow)
                 numerator = total
             else:
                 denominator = prev_total - (trade_cash - prev_trade)
-                numerator = value
+                numerator = value + (dividend - prev_dividend)
             if denominator > 0 and prev_total > 0:
                 growth *= numerator / denominator
         out.append(growth)
-        previous = (total, trade_cash, flow)
+        previous = (total, trade_cash, flow, dividend)
     return out

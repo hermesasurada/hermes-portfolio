@@ -9,7 +9,8 @@ from __future__ import annotations
 import math
 
 # 성과 금액(원화)은 원 단위, 시간가중 지수는 소수 8자리(표시 %는 소수 2자리)면 충분하다.
-PERFORMANCE_AMOUNT_KEYS = frozenset({"value", "trade_cash", "flow", "value_fixed", "trade_cash_fixed", "flow_fixed"})
+PERFORMANCE_AMOUNT_KEYS = frozenset({"value", "trade_cash", "flow", "dividend",
+                                     "value_fixed", "trade_cash_fixed", "flow_fixed", "dividend_fixed"})
 PERFORMANCE_INDEX_KEYS = frozenset({"twr", "twr_fixed"})
 
 

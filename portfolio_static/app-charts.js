@@ -183,8 +183,11 @@ function performanceSeries(payload) {
 // 끄든 켜든 항상 자리에 있고 클릭으로 토글된다(꺼진 것도 보여야 다시 켤 수 있다).
 let performanceFocusKey = null;
 
+// 계좌 선은 세후 배당을 지급일의 수익으로 넣은 수익률(2026-12-01 사용자 지시, 서버 dividends_included).
+// 비교지수는 가격 지수라 배당이 없다 — 기준 글자에 '배당 포함'을 적어 둘의 차이를 알린다.
 function performanceBasisText(payload) {
-  return payload?.twr_basis === "full" ? "시간가중" : payload?.twr_basis === "securities" ? "시간가중 · 증권 기준" : "수익률 기준 확인 필요";
+  const basis = payload?.twr_basis === "full" ? "시간가중" : payload?.twr_basis === "securities" ? "시간가중 · 증권 기준" : "수익률 기준 확인 필요";
+  return payload?.dividends_included ? `${basis} · 배당 포함(세후)` : basis;
 }
 
 // 성과 요약 띠(2026-11-20 디자인 개편): 차트 위, 범례 위에 둔다 — 예전 플롯 안 수익률 상자는 선을 가렸다.

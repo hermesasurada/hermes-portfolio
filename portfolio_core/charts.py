@@ -5,7 +5,7 @@ from itertools import groupby
 
 from .constants import MARKET_INDEXES
 from .dates import parse_iso_date, shift_months, today_kst
-from .db import connect
+from .db import connect, ensure_value_snapshot_table
 from .indicators import rsi_series
 from .market_calendar import change_session_note
 from .paths import US_EASTERN
@@ -484,7 +484,8 @@ def _attach_twr(points: list[dict], basis: str) -> None:
         point["twr"] = growth
     fixed_view = [{"value": p.get("value_fixed", p.get("value")),
                    "trade_cash": p.get("trade_cash_fixed", p.get("trade_cash")),
-                   "flow": p.get("flow_fixed", p.get("flow"))} for p in points]
+                   "flow": p.get("flow_fixed", p.get("flow")),
+                   "dividend": p.get("dividend_fixed", p.get("dividend"))} for p in points]
     for point, growth in zip(points, twr_index(fixed_view, basis)):
         point["twr_fixed"] = growth
 
@@ -533,11 +534,13 @@ def load_account_performance(
         selected = [int(row["id"]) for row in account_rows]
         snapshot_rows = []
         if selected:
+            ensure_value_snapshot_table(conn)   # 배당 컬럼이 없는 옛 DB도 읽을 수 있게
             placeholders = ",".join("?" for _ in selected)
             snapshot_rows = conn.execute(
                 f"""
                 SELECT account_id, date, holdings_value_krw, trade_cash_krw, flow_krw,
-                       holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw
+                       holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw,
+                       dividend_krw, dividend_fixed_krw
                 FROM account_value_snapshots
                 WHERE account_id IN ({placeholders})
                 ORDER BY account_id, date
@@ -569,8 +572,9 @@ def load_account_performance(
         ).fetchall()
 
     # 계좌별 날짜→값, 그리고 날짜 합집합 위에서 이월 합산.
-    # 튜플 뒤쪽 3개는 고정환율(기준일 환율) 구성요소 — 컬럼이 비어 있으면(재계산 전) 실제값으로 대체.
-    per_account: dict[str, dict[str, tuple[float, float, float, float, float, float]]] = {}
+    # 튜플 3~5는 고정환율(기준일 환율) 구성요소 — 컬럼이 비어 있으면(재계산 전) 실제값으로 대체.
+    # 6·7은 누적 세후 배당 수입(실제·고정환율) — 비어 있으면 0(가격 수익률).
+    per_account: dict[str, dict[str, tuple[float, ...]]] = {}
     for row in snapshot_rows:
         value = float(row["holdings_value_krw"] or 0.0)
         trade_cash = float(row["trade_cash_krw"] or 0.0)
@@ -580,11 +584,13 @@ def load_account_performance(
             float(row["holdings_value_fixed_krw"]) if row["holdings_value_fixed_krw"] is not None else value,
             float(row["trade_cash_fixed_krw"]) if row["trade_cash_fixed_krw"] is not None else trade_cash,
             float(row["flow_fixed_krw"]) if row["flow_fixed_krw"] is not None else flow,
+            float(row["dividend_krw"] or 0.0),
+            float(row["dividend_fixed_krw"] or 0.0),
         )
     all_dates = sorted({d for series in per_account.values() for d in series})
     # 모든 선택 계좌에 값이 생긴 날부터 — 그 전엔 합계가 계좌 일부만 담아 왜곡된다
     coverage_start = max((min(series) for series in per_account.values() if series), default=None)
-    carried: dict[str, tuple[float, float, float, float, float, float]] = {}
+    carried: dict[str, tuple[float, ...]] = {}
     points: list[dict] = []
     account_points: dict[str, list[dict]] = {aid: [] for aid in per_account} if detail else {}
     for day in all_dates:
@@ -600,6 +606,8 @@ def load_account_performance(
                         "value_fixed": series[day][3],
                         "trade_cash_fixed": series[day][4],
                         "flow_fixed": series[day][5],
+                        "dividend": series[day][6],   # 수익이라 체인의 분자에 들어간다(외부 흐름 아님)
+                        "dividend_fixed": series[day][7],
                     })
         if coverage_start and day < coverage_start:
             continue
@@ -619,6 +627,8 @@ def load_account_performance(
                 "value_fixed": sum(item[3] for item in carried.values()),
                 "trade_cash_fixed": sum(item[4] for item in carried.values()),
                 "flow_fixed": sum(item[5] for item in carried.values()),
+                "dividend": sum(item[6] for item in carried.values()),
+                "dividend_fixed": sum(item[7] for item in carried.values()),
             })
     # 시간가중 지수 — 선택 계좌 전부에 현금 입출금이 있으면 정식(외부 흐름만),
     # 아니면 증권 기준(매수·매도를 외부 흐름으로). 체인은 전체 이력에서 잇고
@@ -677,6 +687,8 @@ def load_account_performance(
         "holdings_count": sum(1 for row in holding_rows if row["ticker"] and float(row["qty"] or 0) > 0),
         "basis": "snapshot",
         "twr_basis": twr_basis,
+        # 계좌 선은 세후 배당을 지급일의 수익으로 넣은 수익률이다(2026-12-01). 비교지수는 가격 지수 그대로.
+        "dividends_included": True,
         "coverage_start": coverage_start,
         "points": points,
         "account_series": [

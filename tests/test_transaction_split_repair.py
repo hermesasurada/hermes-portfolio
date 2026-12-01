@@ -65,6 +65,20 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(rows[0]['qty'],16)
         self.assertEqual(rows[0]['price'],40)
 
+    def test_row_already_in_earlier_split_unit_uses_later_splits_only(self):
+        # SOXX 실제 사례: 원장은 2024 분할(3:1)까지 손으로 맞춰 둔 단위, 2026 분할(3:1)만 빠졌다.
+        self.conn.executescript("""
+            INSERT INTO daily_prices VALUES('SOXX','2023-11-16',56.89),('SOXX','2026-11-30',137.9);
+            INSERT INTO stock_splits VALUES('SOXX','2024-03-07',3),('SOXX','2026-11-05',3);
+            INSERT INTO transactions VALUES(5,4,'SOXX','2023-11-16','BUY',12,170.6333333,'USD');
+            INSERT INTO transactions VALUES(6,4,'SOXX','2023-11-16','SELL',12,171,'USD');
+        """)
+        rows=[r for r in repair.plan_repairs(self.conn)['changes'] if r['before']['ticker']=='SOXX']
+        self.assertEqual([float(r['factor']) for r in rows],[3,3])
+        self.assertEqual(rows[0]['qty'],36)
+        self.assertAlmostEqual(rows[0]['price'],56.8777777667)
+        self.assertEqual([s['split_date'] for s in rows[0]['splits']],['2026-11-05'])
+
     def test_ambiguous_units_abort_without_writing(self):
         self.conn.execute('UPDATE transactions SET price=130 WHERE id=1')
         self.conn.commit()

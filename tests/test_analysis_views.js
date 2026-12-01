@@ -46,6 +46,9 @@ assert.match(items[1], /S&amp;P 500 대비<\/span><b class="down">-16\.7%p<\/b><
 assert.match(items[2], /코스피 대비<\/span><b class="up">\+5\.5%p<\/b><small>지수 -17\.4%<\/small>/);
 assert.match(ctx.performanceSummary({twr_basis:'securities'}, ret), /증권 기준/);
 assert.match(ctx.performanceSummary({}, ret), /기준 확인 필요/);
+// 계좌 선이 세후 배당을 담으면 기준 글자에 밝힌다(2026-12-01) — 비교지수는 가격 지수 그대로다.
+assert.match(ctx.performanceSummary({twr_basis:'full', dividends_included:true}, ret), /시간가중 · 배당 포함\(세후\)</);
+assert.doesNotMatch(summary, /배당 포함/);
 const focused = ctx.performanceSummary({twr_basis:'full'}, ret, 'account-1');
 assert.match(focused, /수익률 · Ray · 해외주식<\/span><strong class="perf-summary-value up">\+4\.3%/);
 assert.doesNotMatch(focused, /고정환율/);

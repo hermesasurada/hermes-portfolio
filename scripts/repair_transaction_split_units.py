@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, offline repair of five reviewed historical transaction unit mismatches.
+"""Explicit, offline repair of reviewed historical transaction unit mismatches (seven tickers).
 
 Dry-run by default. --apply backs up the DB and original rows outside the repo,
 then updates quantities/prices and affected snapshots in one transaction.
@@ -24,7 +24,9 @@ from portfolio_core.db import connect
 from portfolio_core.paths import DB_PATH
 from portfolio_core.performance_snapshots import build_account_series, rebuild_account_snapshots_in_transaction
 
-TICKERS = ("LCID", "ETHU", "SSO", "USD", "TQQQ")
+# BITO(2026-11-19 1:2 병합)·SOXX(2026-11-05 3:1 분할)는 2026-12-01 추가 — 둘 다 청산 뒤에 분할이 생겨
+# 원장이 옛 단위로 남았고, 성과 스냅샷이 보유 구간을 2배·1/3로 평가했다.
+TICKERS = ("LCID", "ETHU", "SSO", "USD", "TQQQ", "BITO", "SOXX")
 
 
 def plan_repairs(conn):
@@ -40,7 +42,10 @@ def plan_repairs(conn):
         splits = conn.execute("SELECT split_date,ratio FROM stock_splits WHERE ticker=? ORDER BY split_date", (ticker,)).fetchall()
         for row in conn.execute("SELECT * FROM transactions WHERE ticker=? ORDER BY account_id,trade_date,id", (ticker,)):
             old = dict(row)
-            quote = conn.execute("SELECT close FROM daily_prices WHERE ticker=? AND date=?", (ticker, row["trade_date"])).fetchone()
+            # 휴장일 날짜로 적힌 거래(TQQQ 2021-11-25 추수감사절)는 직전 7일 안의 마지막 종가와 견준다.
+            quote = conn.execute(
+                "SELECT close FROM daily_prices WHERE ticker=? AND date<=? AND date>=date(?, '-7 day') AND close IS NOT NULL ORDER BY date DESC LIMIT 1",
+                (ticker, row["trade_date"], row["trade_date"])).fetchone()
             if not quote or not quote[0] or not all(math.isfinite(float(v)) and float(v) > 0 for v in (quote[0], row["qty"], row["price"])):
                 unresolved.append({"id": row["id"], "reason": "missing or invalid price/quantity"})
                 continue
@@ -51,21 +56,29 @@ def plan_repairs(conn):
             if 0.75 <= ratio <= 1.35:
                 aligned.append(row["id"])
                 continue
-            factor = Decimal(1)
-            events = []
+            later = []
             for split in splits:
                 if row["trade_date"] < split["split_date"] <= last:
                     value = Decimal(str(split["ratio"]))
                     if not value.is_finite() or value <= 0:
                         raise ValueError(f"Invalid split factor for {ticker}")
-                    factor *= value
-                    events.append(dict(split))
-            qty = Decimal(str(row["qty"])) * factor
-            price = Decimal(str(row["price"])) / factor
-            adjusted_ratio = float(price) / float(quote[0])
-            if factor == 1 or not 0.75 <= adjusted_ratio <= 1.35:
+                    later.append((value, dict(split)))
+            # A row entered between two splits is already in the unit of the earlier
+            # one (SOXX: 2024 split applied by hand, 2026 split not). Try every suffix
+            # of the later splits and accept only when exactly one explains the scale.
+            fits = []
+            for start in range(len(later)):
+                candidate = Decimal(1)
+                for value, _event in later[start:]:
+                    candidate *= value
+                if candidate != 1 and 0.75 <= float(Decimal(str(row["price"])) / candidate) / float(quote[0]) <= 1.35:
+                    fits.append((candidate, [event for _value, event in later[start:]]))
+            if len(fits) != 1:
                 unresolved.append({"id": row["id"], "reason": "split factor does not explain price scale"})
                 continue
+            factor, events = fits[0]
+            qty = Decimal(str(row["qty"])) * factor
+            price = Decimal(str(row["price"])) / factor
             plan.append({"before": old, "qty": float(qty), "price": float(price),
                          "factor": str(factor), "splits": events, "daily_close": quote[0]})
     return {"changes": plan, "aligned_ids": aligned, "unresolved": unresolved}
