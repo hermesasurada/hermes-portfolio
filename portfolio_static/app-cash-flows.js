@@ -7,6 +7,33 @@ function cashFlowEntryPayload({accountId, date, side, amount, note = ""}) {
   return {account_id: accountId, flow_date: date, amount: side === "withdrawal" ? -won : won, currency: "KRW", note: note.trim()};
 }
 
+// 계좌 켜기·끄기는 계좌 종류 묶음 단위(2026-12-01 사용자 지시): 해외·국내·연금·퇴직·코인.
+// 사람별 계좌를 하나하나 켜고 끄지 않는다. 종류를 모르는 계좌(정리된 옛 계좌 등)는 '기타'.
+const CASH_FLOW_GROUPS = [
+  ["overseas", "해외"], ["kr_individual", "국내"], ["pension_kr", "연금"],
+  ["retirement_kr", "퇴직"], ["bitcoin", "코인"], ["other", "기타"],
+];
+function cashFlowGroupKey(account) {
+  const type = String(account?.type || "");
+  return CASH_FLOW_GROUPS.some(([key]) => key === type) ? type : "other";
+}
+function cashFlowGroups(accounts) {
+  return CASH_FLOW_GROUPS.map(([key, label]) => ({
+    key, label, ids: accounts.filter(a => cashFlowGroupKey(a) === key).map(a => String(a.id)),
+  })).filter(group => group.ids.length);
+}
+function sortCashFlowAccounts(accounts) {
+  const rank = a => CASH_FLOW_GROUPS.findIndex(([key]) => key === cashFlowGroupKey(a));
+  return accounts.slice().sort((a, b) => rank(a) - rank(b));
+}
+// 묶음 하나 누르기: 묶음 계좌가 모두 켜져 있으면 끄고, 아니면 모두 켠다. null(전체 선택)은 명시 Set으로 풀어 쓴다.
+function toggleCashFlowGroup(selectedIds, allIds, groupIds) {
+  const next = selectedIds === null ? new Set(allIds) : new Set(selectedIds);
+  const on = groupIds.every(id => next.has(id));
+  groupIds.forEach(id => (on ? next.delete(id) : next.add(id)));
+  return next;
+}
+
 function buildCashFlowsMatrix(accounts, flows) {
   const columns = new Map(accounts.map(a => [String(a.id), { ...a }]));
   const dates = new Map();
@@ -84,7 +111,7 @@ function cashFlowsListMarkup(matrix) {
       <th scope="row"><time datetime="${esc(row.date)}">${esc(row.date.slice(5))}</time></th>
       <td class="cash-flows-list-account">${esc([a.memberName, a.name].filter(Boolean).join(" · "))}</td>
       <td>${cashFlowsAmountMarkup(entries)}</td>
-      <td class="cash-flows-list-note"${note ? ` title="${esc(note)}"` : ""}>${esc(note)}</td>
+      <td class="cash-flows-list-note"${note ? ` title="${esc(note)}"` : ""}>${note ? `<span>${esc(note)}</span>` : ""}</td>
     </tr>`;
   }));
   const all = accounts.flatMap(a => totals.get(String(a.id)) || []);
@@ -108,7 +135,7 @@ function cashFlowsTableMarkup(matrix) {
       .join("\n") : "";
     return `<td data-account-id="${esc(a.id)}" data-flow-date="${esc(date)}"${title ? ` title="${esc(title)}"` : ""}>${cashFlowsAmountMarkup(entries)}</td>`;
   }).join("");
-  return `<table class="cash-flows-table" style="min-width:${86 + accounts.length * 96}px">
+  return `<table class="cash-flows-table cash-flows-matrix">
     <caption class="sr-only">계좌별 일자별 순입출금, 최신 날짜순</caption>
     <thead><tr><th scope="col">일자</th>${accounts.map(a => `<th scope="col"><span>${esc(a.memberName || "")}</span><strong>${esc(a.name)}</strong></th>`).join("")}</tr></thead>
     <tbody><tr class="cash-flows-total"><th scope="row">${matrix.year == null ? "순입금 합계" : "연간 순입금"}</th>${cells(totals)}</tr>
@@ -214,7 +241,6 @@ function initCashFlowsModal() {
     prevYear.disabled = selectedYear <= minYear;
     nextYear.disabled = selectedYear >= maxYear;
     const list = view === "list";
-    modal.style.setProperty("--cash-flows-width", list ? "620px" : `${Math.max(440, 86 + matrix.accounts.length * 96 + 32)}px`);
     wrap.innerHTML = !matrix.accounts.length ? "" : list ? cashFlowsListMarkup(matrix) : cashFlowsTableMarkup(matrix);
     if (viewButton) {
       viewButton.textContent = list ? "표" : "목록";
@@ -225,8 +251,9 @@ function initCashFlowsModal() {
     wrap.scrollLeft = 0;
     status.textContent = !matrix.accounts.length ? "표시할 계좌를 선택하세요."
       : `${selectedYear}년 · ${matrix.accounts.length}개 계좌 · ${matrix.rows.length}일 · ${matrix.count}건 · 최신순${matrix.count ? "" : " · 등록된 내역 없음"}`;
-    switches.querySelectorAll("[data-cash-account]").forEach(btn => {
-      btn.setAttribute("aria-pressed", String(selectedIds === null || selectedIds.has(btn.dataset.cashAccount)));
+    switches.querySelectorAll("[data-cash-group]").forEach(btn => {
+      const ids = btn.dataset.cashIds.split(",");
+      btn.setAttribute("aria-pressed", String(selectedIds === null || ids.every(id => selectedIds.has(id))));
     });
   }
   async function loadMatrix() {
@@ -246,15 +273,17 @@ function initCashFlowsModal() {
       ]);
       if (token !== requestId || !modal.open) return;
       const accounts = portfolio.members.flatMap(m => m.accounts.map(a => ({ ...a, memberName: m.name })));
-      const groupOrder = ["overseas", "kr_individual", "pension", "other", "bitcoin"];
-      const rank = a => { const i = groupOrder.indexOf(accountGroupKey(a)); return i < 0 ? 3 : i; };
-      accounts.sort((a, b) => rank(a) - rank(b));
       fullMatrix = buildCashFlowsMatrix(accounts, payload.cash_flows);
+      fullMatrix.accounts = sortCashFlowAccounts(fullMatrix.accounts);
       const years = fullMatrix.rows.map(row => Number(row.date.slice(0, 4))).filter(Number.isFinite);
       minYear = Math.min(currentYear, ...years);
       maxYear = Math.max(currentYear, ...years);
       selectedYear = Math.max(minYear, Math.min(maxYear, selectedYear));
-      switches.innerHTML = fullMatrix.accounts.map(a => `<button type="button" class="cash-flows-switch" data-cash-account="${esc(a.id)}" aria-pressed="false"><span aria-hidden="true" class="cash-flows-dot"></span>${esc(a.memberName || "")} · ${esc(a.name)}</button>`).join("");
+      switches.innerHTML = cashFlowGroups(fullMatrix.accounts).map(g => {
+        const names = fullMatrix.accounts.filter(a => g.ids.includes(String(a.id)))
+          .map(a => [a.memberName, a.name].filter(Boolean).join(" · ")).join(", ");
+        return `<button type="button" class="cash-flows-switch" data-cash-group="${esc(g.key)}" data-cash-ids="${esc(g.ids.join(","))}" title="${esc(names)}" aria-pressed="false"><span aria-hidden="true" class="cash-flows-dot"></span>${esc(g.label)}</button>`;
+      }).join("");
       renderMatrix();
     } catch (err) {
       if (token === requestId && modal.open) status.textContent = `불러오기 실패: ${err.message || err} · 팝업을 닫고 다시 열어주세요.`;
@@ -282,11 +311,8 @@ function initCashFlowsModal() {
   switches.addEventListener("click", e => {
     const btn = e.target.closest("button");
     if (!btn || !fullMatrix) return;
-    if (btn.dataset.cashAccount) {
-      if (selectedIds === null) selectedIds = new Set(fullMatrix.accounts.map(a => String(a.id)));
-      const id = btn.dataset.cashAccount;
-      if (selectedIds.has(id)) selectedIds.delete(id);
-      else selectedIds.add(id);
+    if (btn.dataset.cashGroup) {
+      selectedIds = toggleCashFlowGroup(selectedIds, fullMatrix.accounts.map(a => String(a.id)), btn.dataset.cashIds.split(","));
     }
     renderMatrix();
   });

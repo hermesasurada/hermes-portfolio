@@ -4257,8 +4257,10 @@ tr:hover .fav-star,
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(var(--cash-flows-width, 982px), calc(100vw - 24px));
-  max-width: none;
+  /* 팝업 폭은 내용(머리 줄·표)에 맞춘다(2026-12-01 사용자 지시 '표를 값 길이에 fit') */
+  width: fit-content;
+  min-width: min(440px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 24px);
   overflow: hidden;
 }
@@ -4270,7 +4272,11 @@ tr:hover .fav-star,
   gap: 10px;
 }
 .cash-flows-status { color: var(--muted); font-size: 12px; }
-.cash-flows-actions { display: flex; gap: 6px; }
+.cash-flows-actions { display: flex; gap: 6px; flex-shrink: 0; }
+/* 모바일에서 제목·버튼 글자가 두 줄로 꺾이던 문제(2026-12-01) — 한 줄 고정 */
+.cash-flows-modal .modal-head > strong,
+.cash-flows-actions button { white-space: nowrap; }
+.cash-flows-actions button { min-width: 0; padding: 0 10px; }
 .watch-modal.cash-flow-entry-modal { width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
 .cash-flow-entry-modal .modal-card { display: flex; flex-direction: column; gap: 14px; }
 .cash-flow-entry-fields { border: 0; padding: 0; margin: 0; display: grid; gap: 12px; min-width: 0; }
@@ -4291,10 +4297,10 @@ tr:hover .fav-star,
 .cash-flows-accounts button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .cash-flows-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); opacity: .4; }
 [aria-pressed="true"] > .cash-flows-dot { background: var(--brand); opacity: 1; }
-.cash-flows-table-wrap { min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 8px; }
+.cash-flows-table-wrap { width: fit-content; max-width: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 8px; }
 .cash-flows-table-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .cash-flows-table-wrap::-webkit-scrollbar { width: 0; height: 8px; }
-.cash-flows-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.cash-flows-table { width: max-content; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; }   /* 전역 table min-width 660px 해제 */
 .cash-flows-table caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cash-flows-table th, .cash-flows-table td {
   width: auto; min-width: 0; height: auto; padding: 5px 8px; font-size: 12px; line-height: 18px; white-space: nowrap;
@@ -4305,7 +4311,7 @@ tr:hover .fav-star,
 .cash-flows-table thead th span { display: block; color: var(--muted); font-size: 11px; font-weight: 500; }
 .cash-flows-table thead th strong { display: block; color: var(--ink); margin-top: 3px; font-size: 12px; }
 .cash-flows-table tr > :first-child {
-  position: sticky; left: 0; z-index: 1; width: 86px; min-width: 0; text-align: left;
+  position: sticky; left: 0; z-index: 1; min-width: 0; text-align: left;
   background: var(--panel); font-weight: 600;
 }
 .cash-flows-table thead tr > :first-child { z-index: 3; background: var(--surface-2); }
@@ -4318,20 +4324,22 @@ tr:hover .fav-star,
 .cash-flows-amount small { color: var(--muted); font-size: 10px; font-weight: 400; margin-left: 4px; }
 .cash-flows-empty { color: var(--muted); }
 /* 날짜순 목록 보기(2026-11-20): 일자 · 계좌 · 금액 · 메모 */
-.cash-flows-list { table-layout: auto; }
 .cash-flows-list thead th { text-align: left; }
 .cash-flows-list thead th:nth-child(3) { text-align: right; }
 .cash-flows-list td { border-right: 0; }
 .cash-flows-list .cash-flows-list-account { text-align: left; }
-.cash-flows-list .cash-flows-list-note {
-  max-width: 220px;
-  overflow: hidden;
-  color: var(--muted);
-  text-align: left;
-  text-overflow: ellipsis;
-}
+/* 표 칸은 내용 폭(auto)이라 td의 max-width는 먹지 않는다 — 긴 메모는 안쪽 span에서 자른다(전문은 title) */
+.cash-flows-list .cash-flows-list-note { color: var(--muted); text-align: left; }
+.cash-flows-list-note > span { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 700px) {
   .cash-flows-modal .cash-flows-card { padding: 10px; gap: 8px; }
+  .cash-flows-modal .modal-head { gap: 6px; }
+  .cash-flows-modal .modal-head > strong { font-size: 15px; }
+  .cash-flows-year-nav { gap: 2px; }
+  .cash-flows-year-nav strong { min-width: 48px; }
+  .cash-flows-actions { gap: 4px; }
+  .cash-flows-actions button { padding: 0 8px; }
+  .cash-flows-list-note > span { max-width: 120px; }
   .cash-flows-table th, .cash-flows-table td { padding: 4px 6px; font-size: 11px; }
   .cash-flows-table tr > :first-child { font-size: 11px; }
 }

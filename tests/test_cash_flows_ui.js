@@ -142,3 +142,25 @@ assert.equal(run("filterCashFlowsMatrix(annual, null, 2026).totals.size"), 0);
 assert.equal(run("filterCashFlowsMatrix(annual, null, 2026).accounts.length"), 3);
 assert.match(run("cashFlowsTableMarkup(year2024)"), /연간 순입금/);
 console.log("cash flow matrix: grouping, totals, currencies, zero net, empty accounts and escaping passed");
+
+// 계좌 켜기·끄기 = 종류 묶음 단위(2026-12-01 사용자 지시): 해외·국내·연금·퇴직·코인(+모르는 종류는 기타).
+run(`
+  const typed = [
+    {id: 1, type: 'overseas'}, {id: 2, type: 'pension_kr'}, {id: 3, type: 'retirement_kr'}, {id: 4, type: 'overseas'},
+    {id: 6, type: 'kr_individual'}, {id: 9, type: 'bitcoin'}, {id: 11},
+  ];
+`);
+assert.equal(run("JSON.stringify(cashFlowGroups(typed).map(g => [g.label, g.ids.join(',')]))"),
+  JSON.stringify([['해외', '1,4'], ['국내', '6'], ['연금', '2'], ['퇴직', '3'], ['코인', '9'], ['기타', '11']]));
+assert.equal(run("sortCashFlowAccounts(typed).map(a => a.id).join(',')"), '1,4,6,2,3,9,11');
+// 전체(null)에서 해외를 누르면 해외만 꺼지고, 다시 누르면 켜진다.
+assert.equal(run("[...toggleCashFlowGroup(null, ['1','2','4'], ['1','4'])].join(',')"), '2');
+assert.equal(run("[...toggleCashFlowGroup(new Set(['2']), ['1','2','4'], ['1','4'])].sort().join(',')"), '1,2,4');
+// 일부만 켜진 묶음은 누르면 모두 켠다.
+assert.equal(run("[...toggleCashFlowGroup(new Set(['1']), ['1','2','4'], ['1','4'])].sort().join(',')"), '1,4');
+// 표는 값 길이에 맞춘다 — 계좌 수로 계산한 고정 폭(인라인 min-width)과 팝업 폭 변수를 쓰지 않는다.
+assert.doesNotMatch(script, /min-width:\$\{86 \+ accounts\.length|--cash-flows-width/);
+const css = fs.readFileSync(path.join(__dirname, "../portfolio_static/styles.css"), "utf8");
+assert.match(css, /\.cash-flows-table \{ width: max-content; min-width: 0; table-layout: auto;/);
+assert.match(css, /\.cash-flows-actions button \{ white-space: nowrap; \}|\.cash-flows-actions button \{ white-space: nowrap/);
+console.log("cash flow groups: label, order and toggle passed");
