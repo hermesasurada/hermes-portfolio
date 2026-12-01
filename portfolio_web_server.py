@@ -499,6 +499,14 @@ class Handler(BaseHTTPRequestHandler):
         with connect() as conn:
             return {"tickers": load_ticker_directory(conn)}
 
+    def api_held_tickers(self, query: dict[str, list[str]]) -> dict:
+        # 보유 종목 티커(수량>0, 계좌 합산 — 수량·금액은 내보내지 않는다). td·wm·sa·xw 티커칩의 '보유' 표시용(2026-12-01).
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT UPPER(ticker) FROM holdings WHERE qty > 0 AND COALESCE(ticker, '') <> '' ORDER BY 1"
+            ).fetchall()
+        return {"tickers": [r[0] for r in rows]}
+
     def api_company_profile(self, query: dict[str, list[str]]) -> dict:
         return load_company_profile(query_first(query, "ticker", ""))
 
@@ -678,6 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/stats": api_stats,
         "/api/quote": api_quote,
         "/api/tickers": api_tickers,
+        "/api/held-tickers": api_held_tickers,
         "/api/company-profile": api_company_profile,
         "/api/etf-holdings": api_etf_holdings,
         "/api/etf-exposure": api_etf_exposure,
