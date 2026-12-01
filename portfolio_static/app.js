@@ -333,6 +333,10 @@ document.getElementById("performanceDetailToggle").addEventListener("change", ()
   syncFilterToggleControls();
   if (performanceChartOpen) reloadPerformanceChart();
 });
+document.getElementById("performanceReturnMode")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-perf-return]");
+  if (button) setPerformanceReturnMode(button.dataset.perfReturn);
+});
 document.getElementById("transactionToggle").addEventListener("click", () => {
   setTransactionsExpanded(!transactionsExpanded, true);
 });

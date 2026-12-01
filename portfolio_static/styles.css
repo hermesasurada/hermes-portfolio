@@ -558,6 +558,10 @@ textarea {
   cursor: pointer;
 }
 .filter-toggle-control:hover { box-shadow: var(--button-shadow-hover); }
+/* 성과 '누적 | 연평균'(2026-12-01) — 상세 버튼 옆, 같은 높이. 1년 미만 기간이면 연평균을 흐리게(누르면 선택은 기억, 표시는 누적) */
+.perf-rate-mode { height: 30px; flex-shrink: 0; }
+.perf-rate-mode .seg-btn { height: 24px; min-width: 0; padding: 0 9px; font-size: 11px; white-space: nowrap; }
+.perf-rate-mode .seg-btn.perf-rate-unavailable { opacity: .45; }
 /* 스위치 노브는 숨기고 라벨만 — 버튼처럼 보이되 체크박스 토글 동작은 유지 */
 .filter-toggle-control .toggle-ui { display: none; }
 .filter-toggle-control .toggle-switch { gap: 0; }

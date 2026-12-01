@@ -190,6 +190,52 @@ function performanceBasisText(payload) {
   return payload?.dividends_included ? `${basis} · 배당 포함(세후)` : basis;
 }
 
+// 누적 ↔ 연평균(2026-12-01 사용자 지시, 상세 옆 '누적 | 연평균' 버튼): 요약 띠·선 끝 라벨의 수익률만 바꾼다.
+// 선과 호버 툴팁은 누적 그대로다 — 날짜마다 연환산하면 시작 직후 값이 수백 %로 튄다.
+// 연평균 = (1 + 누적)^(365.25 / 표시 기간 일수) − 1. 표시 기간이 1년 미만이면 연환산하지 않는다
+// (짧은 기간의 연환산은 과장된다 — 버튼을 흐리게 두고 누적을 보인다). 선택은 이 브라우저에 기억한다.
+const PERF_RETURN_MODE_KEY = "portfolio.performance.returnMode";
+let performanceReturnMode = (typeof storageGet === "function" && storageGet(PERF_RETURN_MODE_KEY) === "annual") ? "annual" : "cumulative";
+const PERF_ANNUAL_MIN_DAYS = 365;
+
+function performanceSpanDays(points) {
+  if (!points || points.length < 2) return 0;
+  return (points[points.length - 1].time - points[0].time) / 86400000;
+}
+function performanceAnnualActive(points) {
+  return performanceReturnMode === "annual" && performanceSpanDays(points) >= PERF_ANNUAL_MIN_DAYS;
+}
+// 표시할 수익률(%) — 연평균 모드이고 1년 이상이면 연환산, 아니면 누적.
+function performanceDisplayReturn(points) {
+  const last = points?.[points.length - 1];
+  if (!last) return null;
+  if (!performanceAnnualActive(points)) return last.close;
+  const growth = 1 + last.close / 100;
+  if (!(growth > 0)) return last.close;
+  return (Math.pow(growth, 365.25 / performanceSpanDays(points)) - 1) * 100;
+}
+
+function syncPerformanceReturnModeControl(points = null) {
+  const host = document.getElementById?.("performanceReturnMode");
+  if (!host) return;
+  const short = points ? performanceSpanDays(points) < PERF_ANNUAL_MIN_DAYS : false;
+  host.querySelectorAll("[data-perf-return]").forEach(button => {
+    const on = button.dataset.perfReturn === performanceReturnMode;
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", String(on));
+    const disabled = short && button.dataset.perfReturn === "annual";
+    button.classList.toggle("perf-rate-unavailable", disabled);
+    button.title = disabled ? "1년 미만 기간은 연평균으로 환산하지 않습니다(누적 표시)" : "";
+  });
+}
+
+function setPerformanceReturnMode(mode) {
+  performanceReturnMode = mode === "annual" ? "annual" : "cumulative";
+  if (typeof storageSet === "function") storageSet(PERF_RETURN_MODE_KEY, performanceReturnMode);
+  syncPerformanceReturnModeControl(performanceRenderedSeries[0]?.points || null);
+  if (performancePayload) renderPerformanceChart(performancePayload);   // 선 끝 라벨 폭이 바뀐다
+}
+
 // 성과 요약 띠(2026-11-20 디자인 개편): 차트 위, 범례 위에 둔다 — 예전 플롯 안 수익률 상자는 선을 가렸다.
 // 왼쪽은 표시 기간의 계좌 수익률(크게), 오른쪽은 고정환율(환율 효과)과 켜 둔 비교지수 대비 초과수익(%p).
 // 각 선의 최종 수익률 자체는 선 끝 라벨(이름 + %)이 맡는다. 계좌 칩으로 선을 강조하면 그 계좌 기준으로 바뀐다.
@@ -209,9 +255,12 @@ function performanceSummary(payload, series = [], focusKey = null) {
     || series.find(item => item.primary);
   const points = target?.points || [];
   if (points.length < 2) return "";
-  const lastClose = item => item.points[item.points.length - 1].close;
+  // 모든 비교 값을 같은 방식(누적 또는 연평균)으로 — 차이(%p)도 같은 단위끼리 뺀다.
+  const lastClose = item => performanceDisplayReturn(item.points);
   const last = points[points.length - 1];
-  const value = last.close;
+  const value = lastClose(target);
+  const annual = performanceAnnualActive(points);
+  const annualShort = performanceReturnMode === "annual" && !annual;
   const fixed = series.find(item => item.fixed && item.base === target.key && item.points.length >= 2);
   const indexKeys = new Set(PERF_INDEX_META.map(([key]) => key));
   const items = [];
@@ -227,7 +276,7 @@ function performanceSummary(payload, series = [], focusKey = null) {
   const rangeLabel = chartRange === "custom" ? "지정 기간" : range?.label || "";
   const { cls } = changeDirection(value);
   return `<div class="perf-summary-main">`
-    + `<span class="perf-summary-caption">${rangeLabel ? `${esc(rangeLabel)} ` : ""}수익률 · ${esc(target.name)}</span>`
+    + `<span class="perf-summary-caption">${rangeLabel ? `${esc(rangeLabel)} ` : ""}${annual ? "연평균 " : ""}수익률${annualShort ? "(1년 미만 · 누적)" : ""} · ${esc(target.name)}</span>`
     + `<strong class="perf-summary-value ${cls}">${esc(pctChartLabel1(value))}</strong>`
     + `<span class="perf-summary-meta">${esc(chartFullDateLabel(points[0].date))} – ${esc(chartFullDateLabel(last.date))} · ${esc(performanceBasisText(payload))}</span>`
     + `</div>`
@@ -390,7 +439,7 @@ function renderPerformanceChart(payload) {
   const textWidth = (text, latin = 0.56) => [...String(text)].reduce((sum, ch) => sum + (/[\u3131-\uD79D]/.test(ch) ? 1 : latin) * endFont, 0);
   const endName = item => (item.fixed ? "고정환율" : item.name);
   const endNameWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(endName(item)))));
-  const endValueWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(pctChartLabel1(item.points[item.points.length - 1].close), 0.62))));
+  const endValueWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(pctChartLabel1(performanceDisplayReturn(item.points)), 0.62))));
   const endGap = Math.round(endFont * 0.6);
   // 모바일은 끝 라벨을 두지 않고 차트로 채운다(2026-11-21 사용자 지시) — 수익률은 위 요약 띠와 호버 툴팁에서 본다.
   const pad = isMobileChart
@@ -422,6 +471,7 @@ function renderPerformanceChart(payload) {
         color: item.color,
         name: endName(item),
         close: last,
+        shown: performanceDisplayReturn(item.points),   // 라벨 글자 — 연평균 모드면 연환산(자리는 선 끝 높이 그대로)
         value: "",
         y: yFor(last),
       };
@@ -452,7 +502,7 @@ function renderPerformanceChart(payload) {
         const attrs = `data-perf-series="${esc(label.key)}"${label.base ? ` data-perf-base="${esc(label.base)}"` : ""} y="${(clampY(label.y) + endFont * 0.33).toFixed(2)}" style="fill:${label.color}"`;
         const nameX = pad.left + plotW + 7;
         return `<text class="perf-end-label perf-end-name${label.fixed ? " fixed" : ""}" ${attrs} x="${nameX.toFixed(2)}">${esc(label.name)}</text>`
-          + `<text class="perf-end-label perf-end-value${label.fixed ? " fixed" : ""}" ${attrs} x="${(nameX + endNameWidth + endGap + endValueWidth).toFixed(2)}" text-anchor="end">${esc(pctChartLabel1(label.close))}</text>`;
+          + `<text class="perf-end-label perf-end-value${label.fixed ? " fixed" : ""}" ${attrs} x="${(nameX + endNameWidth + endGap + endValueWidth).toFixed(2)}" text-anchor="end">${esc(pctChartLabel1(label.shown))}</text>`;
       }).join("")}
       <rect id="chartHoverLayer" class="chart-hover-layer" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
       <g id="chartHoverGroup" class="chart-hover hidden">
@@ -463,6 +513,7 @@ function renderPerformanceChart(payload) {
     <div id="compareTooltip" class="compare-tooltip hidden" aria-hidden="true"></div>
   `;
   syncPerformanceReturnSummary();
+  syncPerformanceReturnModeControl(portfolio.points);
   if (typeof syncChartIntervalControl === "function") syncChartIntervalControl();   // 기간에 따라 일/주 표시가 바뀐다
   if (typeof syncChartDisplayControls === "function") syncChartDisplayControls(true);   // '부드럽게' 글자
   performanceRenderedBox = { width: document.getElementById("chartView")?.clientWidth || 0, height: window.innerHeight || 0 };

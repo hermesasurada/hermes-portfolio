@@ -1059,6 +1059,7 @@ function syncDetailTabs() {
   document.getElementById("chartIntervalToggle")?.classList.toggle("hidden", !chartTicker && !performanceChartOpen);
   document.getElementById("chartDisplayControls")?.classList.toggle("hidden", !showingChart);
   document.getElementById("performanceDetailControl")?.classList.toggle("hidden", !performanceChartOpen);
+  document.getElementById("performanceReturnMode")?.classList.toggle("hidden", !performanceChartOpen);
   syncDividendsPopup(showingChart || showingInterest);
   // 통계 지표 도움말 버튼은 통합 세부내역에서 노출
   document.getElementById("fxAdjustedControl")?.classList.toggle("hidden", showingChart || showingFxInterest);
