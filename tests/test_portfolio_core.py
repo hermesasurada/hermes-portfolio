@@ -1777,7 +1777,8 @@ def test_quarterly_dividend_cycle_never_groups_more_than_four_payments():
             "source": "test",
         })
 
-    events, _ = _attributed_history_events(rows, "DE", False, 11)
+    # 자동 판정 경로(오버라이드 없는 종목)의 폴백을 본다 — DE 자체는 2026-12-03부터 오버라이드.
+    events, _ = _attributed_history_events(rows, "XDE", False, 11)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2023]["payments"] == 4
@@ -1789,6 +1790,27 @@ def test_quarterly_dividend_cycle_never_groups_more_than_four_payments():
     assert annual[2026]["payments"] == 2
     assert round(annual[2026]["amount"], 6) == 3.24
     assert all(row["payments"] <= 4 for row in annual.values())
+
+
+def test_deere_dividend_year_starts_at_december_raise():
+    """디어는 12월 기준일 회차부터 인상분 → 12월~익년 9월이 한 배당년도(2026-12-03 사용자 지적)."""
+    from portfolio_core.dividend_history import FISCAL_END_MONTH_OVERRIDES
+    assert FISCAL_END_MONTH_OVERRIDES.get("DE") == 11
+    rows = [
+        {"record_date": d, "ex_date": None, "pay_date": None, "declaration_date": None, "amount": a, "source": "test"}
+        for d, a in [
+            ("2024-12-31", 1.62), ("2025-03-31", 1.62), ("2025-06-30", 1.62), ("2025-09-30", 1.62),
+            ("2025-12-31", 1.62), ("2026-03-31", 1.62), ("2026-06-30", 1.62), ("2026-09-30", 1.62),
+            ("2026-12-31", 1.70),
+        ]
+    ]
+    events, _ = _attributed_history_events(rows, "DE", False, 11)
+    annual = _aggregate_annual_dividends(events)
+    assert round(annual[2025]["amount"], 6) == 6.48
+    assert round(annual[2026]["amount"], 6) == 6.48
+    assert [e["date"].isoformat()[:7] for e in annual[2026]["events"]] == ["2025-12", "2026-03", "2026-06", "2026-09"]
+    assert annual[2027]["payments"] == 1
+    assert annual[2027]["amount"] == 1.70
 
 
 def test_dedupe_same_currency_duplicates():
