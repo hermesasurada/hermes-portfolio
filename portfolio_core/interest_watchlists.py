@@ -131,6 +131,23 @@ def sync_special_interest_items(items: list[dict]) -> int:
     return added
 
 
+def place_special_orphans(conn) -> int:
+    """지수·환율이 어느 그룹에도 없으면 제 그룹(주요 지수·환율)에 넣는다 — 가상 '기타'로 새지 않게(2026-12-02 사용자 지시).
+    코드가 지수·환율을 tickers에 새로 심을 때(`ensure_market_index_tickers`, 11-30 KOSDAQ) 그룹 배정이 빠져 기타에 떨어졌다.
+    지수·환율은 관심목록에서 지울 수 없으므로(`delete_interest_item`) 사용자 선택을 되돌리는 일은 없다."""
+    rows = conn.execute(
+        """
+        SELECT ticker, LOWER(category) AS category FROM tickers
+        WHERE LOWER(COALESCE(category, '')) IN ('index', 'fx')
+          AND UPPER(ticker) NOT IN (SELECT UPPER(ticker) FROM interest_watchlist_items)
+        ORDER BY ticker
+        """
+    ).fetchall()
+    for row in rows:
+        insert_interest_item_if_missing(conn, ensure_group_by_name(conn, SPECIAL_GROUP_BY_CATEGORY[row["category"]]), row["ticker"])
+    return len(rows)
+
+
 def protected_group_required_category(group_name: str | None) -> str | None:
     for category, name in SPECIAL_GROUP_BY_CATEGORY.items():
         if str(group_name or "").casefold() == name.casefold():
@@ -262,6 +279,7 @@ def explicit_asset_types() -> dict[str, str]:
 def load_interest_watchlists() -> dict:
     with connect() as conn:
         seed_initial_interest_watchlists(conn)
+        place_special_orphans(conn)
         migration = conn.execute("SELECT value FROM interest_watchlist_settings WHERE key = ?", (COUNTRY_MERGE_KEY,)).fetchone()
         migration = json.loads(migration["value"]) if migration else {}
         asset_types = watchlist_asset_types(migration)
@@ -286,7 +304,7 @@ def load_interest_watchlists() -> dict:
             ORDER BY i.group_id, i.sort_order, i.ticker
             """
         ).fetchall()
-        # 가격수집 대상(tickers)인데 어느 그룹에도 없는 종목 = "기타"
+        # 가격수집 대상(tickers)인데 어느 그룹에도 없는 종목 = "기타" (지수·환율은 기타에 두지 않는다 — 위 place_special_orphans)
         others = conn.execute(
             """
             SELECT
@@ -297,6 +315,7 @@ def load_interest_watchlists() -> dict:
                 COALESCE(t.category, '') AS category
             FROM tickers t
             WHERE t.ticker IS NOT NULL AND TRIM(t.ticker) <> ''
+              AND LOWER(COALESCE(t.category, '')) NOT IN ('index', 'fx')
               AND UPPER(t.ticker) NOT IN (
                   SELECT UPPER(ticker) FROM interest_watchlist_items
               )
