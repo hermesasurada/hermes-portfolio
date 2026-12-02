@@ -83,6 +83,8 @@ MARKET_INDEXES = {
     "DAX": {"name": "DAX", "symbol": "^GDAXI", "currency": "EUR", "region": "DE"},
     "CAC40": {"name": "CAC 40", "symbol": "^FCHI", "currency": "EUR", "region": "FR"},
     "EUROSTOXX50": {"name": "Euro Stoxx 50", "symbol": "^STOXX50E", "currency": "EUR", "region": "EU"},
+    # 스톡스 600(2026-12-02, sa 12969 유럽 증시 기사 지수 칩용) — 야후 ^STOXX, 달력은 EU(파리)
+    "STOXX600": {"name": "Stoxx 600", "symbol": "^STOXX", "currency": "EUR", "region": "EU"},
 }
 
 # 외부 사이트 조회용 브라우저 User-Agent — 모듈마다 복제돼 있던 문자열의 정본
