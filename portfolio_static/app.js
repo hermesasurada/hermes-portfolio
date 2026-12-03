@@ -358,6 +358,17 @@ document.getElementById("transactionsPopupOpen").addEventListener("click", openT
 document.getElementById("chartTxHistoryOpen").addEventListener("click", () => {
   if (chartPayload) openTickerTransactions(chartPayload.ticker, chartPayload.name, chartPayload.current_price);
 });
+// 종목 페이지 '거래' — 이 종목을 가진 계좌(선택 중인 계좌 우선)를 미리 고르고, 없으면 거래 창 기본 계좌.
+document.getElementById("chartTradeOpen").addEventListener("click", () => {
+  const ticker = String(chartPayload?.ticker || "").toUpperCase();
+  if (!ticker) return;
+  const holders = flattenAccounts().filter(a =>
+    holdingsForAccount(a.id).some(h => String(h.ticker).toUpperCase() === ticker && Number(h.qty) > 0)
+  );
+  const selected = selectionMode !== "all" ? new Set(Array.from(selectedAccounts, String)) : null;
+  const account = (selected && holders.find(a => selected.has(String(a.id)))) || holders[0];
+  selectTradeTarget(account ? account.id : "", ticker);
+});
 document.getElementById("transactionsPopupClose").addEventListener("click", closeTransactionsPopup);
 document.getElementById("dividendsPopupOpen").addEventListener("click", openDividendsPopup);
 document.getElementById("dividendsPopupClose").addEventListener("click", closeDividendsPopup);

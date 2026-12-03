@@ -2291,6 +2291,8 @@ th.pc-frozen-edge {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* 종목 페이지 '거래'는 버튼행 오른쪽 끝(2026-12-03 사용자 지시) */
+.title-tools > .chart-trade-open { margin-left: auto; }
 .pill {
   display: inline-flex;
   align-items: center;

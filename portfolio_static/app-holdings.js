@@ -1051,6 +1051,11 @@ function syncDetailTabs() {
   document.getElementById("chartInterestOpen")?.classList.toggle("hidden", !chartTicker || performanceChartOpen);
   // 종목 '내역'은 관심목록 옆 툴바 버튼(2026-11-15 사용자 지시, 예전엔 차트 컨트롤의 거래 묶음)
   document.getElementById("chartTxHistoryOpen")?.classList.toggle("hidden", !chartTicker || performanceChartOpen);
+  // 거래 입력은 지수·환율엔 없다(목록 표도 관심 전용 행엔 버튼이 없다)
+  const chartCategory = chartTicker ? String(findTickerMeta(chartTicker)?.category || "").toLowerCase() : "";
+  document.getElementById("chartTradeOpen")?.classList.toggle(
+    "hidden", !chartTicker || performanceChartOpen || chartCategory === "index" || chartCategory === "fx"
+  );
   document.getElementById("chartBottomControls")?.classList.toggle("hidden", !showingChart);
   // 성과차트는 컨트롤이 '부드럽게'와 기간뿐이라 감싸는 박스를 없앤다
   document.getElementById("chartBottomControls")?.classList.toggle("perf-mode", performanceChartOpen);
