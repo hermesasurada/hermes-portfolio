@@ -298,7 +298,8 @@ def load_interest_watchlists() -> dict:
                 t.name AS original_name,
                 COALESCE(NULLIF(t.display_name, ''), t.name, i.ticker) AS name,
                 COALESCE(t.currency, '') AS currency,
-                COALESCE(t.category, '') AS category
+                COALESCE(t.category, '') AS category,
+                t.added_date
             FROM interest_watchlist_items i
             LEFT JOIN tickers t ON t.ticker = i.ticker
             ORDER BY i.group_id, i.sort_order, i.ticker
@@ -312,7 +313,8 @@ def load_interest_watchlists() -> dict:
                 t.name AS original_name,
                 COALESCE(NULLIF(t.display_name, ''), t.name, t.ticker) AS name,
                 COALESCE(t.currency, '') AS currency,
-                COALESCE(t.category, '') AS category
+                COALESCE(t.category, '') AS category,
+                t.added_date
             FROM tickers t
             WHERE t.ticker IS NOT NULL AND TRIM(t.ticker) <> ''
               AND LOWER(COALESCE(t.category, '')) NOT IN ('index', 'fx')
@@ -333,6 +335,8 @@ def load_interest_watchlists() -> dict:
                 "currency": row["currency"] or ticker_currency(row["ticker"]),
                 "category": row["category"] or None,
                 "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
+                # 수집 종목으로 처음 등록한 날(관심목록 맨 끝 열, 2026-12-03 사용자 지시)
+                "added_date": row["added_date"],
             }
         )
     fx_rank = {ticker: index for index, ticker in enumerate(FX_TICKERS)}
@@ -363,6 +367,7 @@ def load_interest_watchlists() -> dict:
                     "currency": row["currency"] or ticker_currency(row["ticker"]),
                     "category": row["category"] or None,
                     "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
+                    "added_date": row["added_date"],
                 }
                 for row in others
             ],

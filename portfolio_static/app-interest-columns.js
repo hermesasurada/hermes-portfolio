@@ -174,6 +174,11 @@ const INTEREST_COLUMNS = [
         : group.fixed
           ? `<button class="interest-row-delete" type="button" data-interest-unregister="${esc(r.ticker)}" aria-label="${esc(r.name)} 수집 제외" title="수집 대상에서 제외">×</button>`
           : `<button class="interest-row-delete" type="button" data-interest-main-remove="${esc(r.ticker)}" aria-label="${esc(r.name)} 삭제" title="관심목록에서 삭제">×</button>`}</span>` },
+  // 제일 마지막 열: 수집 종목으로 처음 등록한 날(tickers.added_date, 2026-12-03 사용자 지시). 모든 열 묶음에서 보인다.
+  // 관심목록 그룹에 넣은 날(created_at)은 2026-06-14 일괄 이관·그룹 이동으로 실제 시작일과 어긋나 쓰지 않는다.
+  { key: "added_date", width: 66, label: "<span>수집</span><span>등록</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", always: true,
+    ariaLabel: "수집 등록일", title: "가격 수집 종목으로 처음 등록한 날",
+    cell: (r, group) => shortDateText(r.added_date) },
 ].map((column, index) => ({
   ...column, index,
   numeric: !["logo", "name", "rating_rank", "delete"].includes(column.key),
@@ -198,7 +203,7 @@ const COLUMN_PRESETS = [
   { key: "consensus", label: "컨센서스" },
 ];
 // 어느 묶음에서나 보이는 열.
-const COLUMN_PRESET_ALWAYS = new Set(["logo", "name", "display_change_pct", "current_price", "delete"]);
+const COLUMN_PRESET_ALWAYS = new Set(["logo", "name", "display_change_pct", "current_price", "delete", "added_date"]);
 const COLUMN_PRESET_KEYS = {
   summary: ["extended_change_pct", "qty", "change_krw", "value_krw", "weight_pct", "trade"],
   tech: ["drawdown_52w", "rsi_day", "rsi_week", "rsi_month", "bb_day", "bb_week", "bb_month", "ma20_pct", "ma50_pct", "ma200_pct"],

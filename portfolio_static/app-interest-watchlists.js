@@ -553,6 +553,7 @@ function interestBaseRows(options = {}) {
       return {
         ...row,
         assetClass: item.asset_class || row.assetClass,
+        added_date: item.added_date || null,   // 수집 등록일 — watchlistRowForAccount가 넘기지 않는 필드
         display_change_pct: holdingChangePct(row),
         current_price_krw: holdingUnitKrw(row),
       };
