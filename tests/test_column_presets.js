@@ -66,7 +66,7 @@ assert.equal(run('effectiveColumnPreset("detail", false)'), 'all');
 assert.deepEqual(run('columnPresetNavOptions("detail").map(p => p.key)'), ['summary', 'tech', 'value', 'dividend', 'perf', 'trend', 'fund', 'consensus']);
 ctx.window.matchMedia = () => ({ matches: true, addEventListener() {} });
 const row = '{ticker: "AAA", dividend_yield: 2, perf_1y: 10, rsi_day: 40, trailing_pe: 12, extended_change_pct: 1}';
-assert.deepEqual(run(`visibleInterestColumns([${row}]).map(c => c.key)`), ['logo', 'name', 'display_change_pct', 'current_price', 'dividend_yield', 'delete', 'added_date']);
+assert.deepEqual(run(`visibleInterestColumns([${row}]).map(c => c.key)`), ['logo', 'name', 'display_change_pct', 'current_price', 'dividend_yield', 'added_date', 'delete']);
 h.evaluate(ctx, 'setColumnPreset("interest", "all")');
 assert.ok(run(`visibleInterestColumns([${row}]).map(c => c.key)`).includes('perf_1y'));
 

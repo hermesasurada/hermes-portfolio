@@ -165,6 +165,12 @@ const INTEREST_COLUMNS = [
     cell: (r, group) => `${buyStrengthMarkup(r.buy_strength)}` },
   { key: "rating_rank", width: 72, label: "투자의견", headClass: "interest-leaf-head", group: "consensus",
     cell: (r, group) => `${ratingChipMarkup(r.rating_label)}` },
+  // 수집 종목으로 처음 등록한 날(tickers.added_date, 2026-12-03 사용자 지시). 모든 열 묶음에서 보인다.
+  // 자리는 컨센서스 묶음 바로 다음, 찐관심·삭제 칸 앞(같은 날 사용자 지시로 맨 끝에서 옮김).
+  // 관심목록 그룹에 넣은 날(created_at)은 2026-06-14 일괄 이관·그룹 이동으로 실제 시작일과 어긋나 쓰지 않는다.
+  { key: "added_date", width: 66, label: "<span>수집</span><span>등록</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", always: true,
+    ariaLabel: "수집 등록일", title: "가격 수집 종목으로 처음 등록한 날",
+    cell: (r, group) => shortDateText(r.added_date) },
   // 맨 끝 칸: 찐관심 별 + 삭제(2026-10-30 별을 종목명 앞에서 이리로 옮김)
   // 버튼 두 개(26px×2)+칸 여백이 들어가야 해서 좁은 화면 축소(--col-scale)에서 뺀다 — 64px·축소 때 ×가 잘렸다
   { key: "delete", width: 76, noScale: true, label: "", headClass: "group-start interest-leaf-head interest-delete-col", ariaLabel: "찐관심·삭제", cellClass: "group-start interest-delete-col", always: true,
@@ -174,11 +180,6 @@ const INTEREST_COLUMNS = [
         : group.fixed
           ? `<button class="interest-row-delete" type="button" data-interest-unregister="${esc(r.ticker)}" aria-label="${esc(r.name)} 수집 제외" title="수집 대상에서 제외">×</button>`
           : `<button class="interest-row-delete" type="button" data-interest-main-remove="${esc(r.ticker)}" aria-label="${esc(r.name)} 삭제" title="관심목록에서 삭제">×</button>`}</span>` },
-  // 제일 마지막 열: 수집 종목으로 처음 등록한 날(tickers.added_date, 2026-12-03 사용자 지시). 모든 열 묶음에서 보인다.
-  // 관심목록 그룹에 넣은 날(created_at)은 2026-06-14 일괄 이관·그룹 이동으로 실제 시작일과 어긋나 쓰지 않는다.
-  { key: "added_date", width: 66, label: "<span>수집</span><span>등록</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", always: true,
-    ariaLabel: "수집 등록일", title: "가격 수집 종목으로 처음 등록한 날",
-    cell: (r, group) => shortDateText(r.added_date) },
 ].map((column, index) => ({
   ...column, index,
   numeric: !["logo", "name", "rating_rank", "delete"].includes(column.key),
