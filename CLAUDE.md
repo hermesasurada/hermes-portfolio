@@ -37,6 +37,7 @@
 - 티커 링크·배당이력 버튼 클릭은 **app.js 문서 위임 한 곳**. 렌더 안 addEventListener 재바인딩 금지.
 - 정렬 단일 진실 `sortState`, 비교는 `compareListRows` 한 곳, 결측 후순위 키는 `MISSING_LAST_SORT_KEYS` 한 목록. 테스트 `test_list_sort.js`.
 - 연장 정렬 묶음: 연장가 있음 → 없고 정규장 진행 중 → 없고 장 종료·휴장(`extendedSortTier`, 방향 무관). 테스트 `test_extended_sort.js`.
+- 계좌 표 기본 정렬 = **등락/연장 내림차순**(2026-12-03 사용자 지시): `sortState.detail` 초기값과 `ensureTabSortKey` 폴백 모두 `extended_change_pct`·-1. 연장가가 없으면 정규장 등락으로 대신하고 위 묶음 규칙을 따른다.
 - 주기 갱신은 `scheduleAutoRefresh` 한 곳. 테스트 `test_auto_refresh.js`.
 - 값 없음(null·undefined·"")은 어디서나 null — `Number(null)=0` 함정. `optionalNumber`/`finiteChartNumber`/`finiteMetric` 규칙 동일. 테스트 `test_numeric_missing.js`.
 - 거래 수정 시 잔고에 반영됐던 거래의 유형·수량·단가가 바뀌면 `#txEditHoldingsModal`로 한 번 묻는다. 서버는 되돌리기+재적용을 한 트랜잭션으로. 테스트 `test_transaction_edit_holdings.js`.

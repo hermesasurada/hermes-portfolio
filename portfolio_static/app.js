@@ -3,7 +3,8 @@ let selectedAccounts = new Set();
 let selectionMode = "all";
 let accountSelectionRestored = false;
 let sortState = {
-  detail: { key: "value_krw", dir: -1 },
+  // 계좌 표 기본 정렬 = 등락/연장 내림차순(2026-12-03 사용자 지시): 연장가가 있으면 연장 등락, 없으면 정규장 등락.
+  detail: { key: "extended_change_pct", dir: -1 },
   dividend: { key: "pay_date", dir: 1 },
 };
 let selectedTrade = { accountId: "", ticker: "" };

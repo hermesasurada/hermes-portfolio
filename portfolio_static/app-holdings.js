@@ -2,7 +2,7 @@ function ensureTabSortKey(tab) {
   const currentSet = tab === "dividend" ? dividendSortKeys : detailSortKeys;
   const state = sortState[tab] || sortState.detail;
   if (currentSet.has(state.key)) return;
-  state.key = tab === "dividend" ? "pay_date" : "value_krw";
+  state.key = tab === "dividend" ? "pay_date" : "extended_change_pct";
   state.dir = defaultSortDir[state.key] || -1;
 }
 
