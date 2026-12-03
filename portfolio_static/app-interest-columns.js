@@ -194,8 +194,8 @@ let interestRenderedColumns = INTEREST_COLUMNS;
 // 묶음은 열의 데이터 키로 정한다 — 계좌표 헤더의 data-key, 관심목록 열 정의의 key가 같은 이름을 쓴다.
 const COLUMN_PRESETS = [
   { key: "all", label: "전체" },
-  { key: "summary", label: "요약" },
-  { key: "tech", label: "기술" },
+  // 요약·기술은 한 묶음(2026-12-04 사용자 지시) — 예전 '기술' 열(52주·RSI·BB·이평 거리)이 요약 뒤에 붙는다.
+  { key: "summary", label: "요약·기술" },
   { key: "value", label: "밸류" },
   { key: "dividend", label: "배당" },
   { key: "perf", label: "수익률" },
@@ -206,8 +206,8 @@ const COLUMN_PRESETS = [
 // 어느 묶음에서나 보이는 열.
 const COLUMN_PRESET_ALWAYS = new Set(["logo", "name", "display_change_pct", "current_price", "delete", "added_date"]);
 const COLUMN_PRESET_KEYS = {
-  summary: ["extended_change_pct", "qty", "change_krw", "value_krw", "weight_pct", "trade"],
-  tech: ["drawdown_52w", "rsi_day", "rsi_week", "rsi_month", "bb_day", "bb_week", "bb_month", "ma20_pct", "ma50_pct", "ma200_pct"],
+  summary: ["extended_change_pct", "qty", "change_krw", "value_krw", "weight_pct", "trade",
+    "drawdown_52w", "rsi_day", "rsi_week", "rsi_month", "bb_day", "bb_week", "bb_month", "ma20_pct", "ma50_pct", "ma200_pct"],
   value: ["trailing_pe", "forward_pe", "price_to_book", "ev_to_ebitda", "price_to_sales", "peg_ratio", "market_cap_usd", "expense_ratio", "next_earnings_date"],
   dividend: ["dividend_yield", "dividend_growth_5y", "yield_on_cost", "dividend_streak_years", "dividend_growth_streak_years", "payout_ratio"],
   perf: ["perf_1w", "perf_1m", "perf_3m", "perf_6m", "perf_ytd", "perf_1y", "perf_3y", "perf_5y", "perf_10y"],
@@ -254,7 +254,8 @@ function activeColumnPreset(table) {
   if (!columnPresetChoice) {
     try { columnPresetChoice = JSON.parse(storageGet(detailStorage.columnPreset) || "{}") || {}; } catch { columnPresetChoice = {}; }
   }
-  const chosen = columnPresetChoice[table];
+  let chosen = columnPresetChoice[table];
+  if (chosen === "tech") chosen = "summary";   // 2026-12-04 요약에 합친 옛 '기술' 저장값
   return columnPresetOptions(table).some(preset => preset.key === chosen) ? chosen : columnPresetDefault();
 }
 // 표에 실제로 거는 묶음. PC는 걸러 내지 않고 모든 열을 그린 채 버튼으로 묶음 위치까지 가로로 옮긴다
@@ -265,7 +266,7 @@ function effectiveColumnPreset(table, compact = columnPresetCompact()) {
 // PC 버튼이 스크롤해 가는 열(묶음의 대표 열). 묶음 열이 표 곳곳에 흩어져 있어(β는 52주 옆, 추세는 맨 뒤)
 // '묶음의 첫 열'로 잡으면 엉뚱한 곳으로 간다. 대표 열이 없는 표(값이 없어 숨김)면 그 묶음의 첫 보이는 열.
 const COLUMN_PRESET_NAV_ANCHORS = {
-  tech: "rsi_day", value: "trailing_pe", dividend: "dividend_yield", perf: "perf_1w",
+  value: "trailing_pe", dividend: "dividend_yield", perf: "perf_1w",
   trend: "trend_return", fund: "gross_margin", consensus: "target_price",
 };
 // PC 버튼 묶음 — '전체'는 걸러 보기 전용이라 빠지고, '요약'이 맨 앞(왼쪽 끝)이다.
