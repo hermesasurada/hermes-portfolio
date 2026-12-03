@@ -383,16 +383,20 @@ function trendDeviationText(value) {
   const n = Number(value);
   return Number.isFinite(n) ? `±${n.toFixed(1)}%` : "-";
 }
-function trendStrengthText(value) {
+// kind("trend"·"trend10")를 주면 RSI·BB처럼 바탕 틴트 칸으로 그린다(2026-12-03 사용자 지시). 차트 지표 패널은 kind 없이 숫자만.
+function trendStrengthText(value, kind = "") {
   if (value == null || value === "") return "-";
   const n = Number(value);
-  return Number.isFinite(n) ? n.toFixed(2) : "-";
+  if (!Number.isFinite(n)) return "-";
+  return kind ? `<span class="indicator-tone" ${indicatorToneAttr(n, kind)}>${n.toFixed(2)}</span>` : n.toFixed(2);
 }
+// 틴트 기준: RSI는 50±20, BB는 50±50. 추세 강도는 0(추세 없음)이 중심이고 끝은 수집 종목 상위 5% 근처 —
+// 5년 강도 ±3(95%=2.86), 10년 강도 ±1.5(95%=1.49), 2026-12-03 702종목 실측.
+const INDICATOR_TONE_SCALE = { rsi: [50, 20], bb: [50, 50], trend: [0, 3], trend10: [0, 1.5] };
 function indicatorToneAttr(v, kind) {
   const n = Number(v);
   if (!Number.isFinite(n)) return "";
-  const center = 50;
-  const span = kind === "rsi" ? 20 : 50;
+  const [center, span] = INDICATOR_TONE_SCALE[kind] || INDICATOR_TONE_SCALE.bb;
   const intensity = Math.max(0, Math.min(1, Math.abs(n - center) / span));
   // 과매도·과매수는 글자색이 아니라 옅은 바탕으로 알린다(2026-11-20 디자인 재검토 02) — 파란 글자는 하락 표시와 헷갈린다.
   // 50에서 멀수록 바탕이 짙어지고 글자가 굵어진다. 낮으면 하락색, 높으면 상승색 계열의 틴트.

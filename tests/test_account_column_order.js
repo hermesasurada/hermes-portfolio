@@ -54,14 +54,14 @@ assert.match(cells[42], /class="group-start">\$\{trendReturnText\(r.trend_return
 assert.match(headers[43], /data-key="trend_deviation"/);
 assert.match(cells[43], /trendDeviationText\(r.trend_deviation\)/);
 assert.match(headers[44], /data-key="trend_strength"/);
-assert.match(cells[44], /trendStrengthText\(r.trend_strength\)/);
+assert.match(cells[44], /trendStrengthText\(r.trend_strength, "trend"\)/);
 // 10년 추세 묶음(2026-11-16): 5년 추세 바로 다음
 assert.match(headers[45], /class="group-start" data-key="trend10_return"/);
 assert.match(cells[45], /class="group-start">\$\{trendReturnText\(r.trend10_return\)\}/);
 assert.match(headers[46], /data-key="trend10_deviation"/);
 assert.match(cells[46], /trendDeviationText\(r.trend10_deviation\)/);
 assert.match(headers[47], /data-key="trend10_strength"/);
-assert.match(cells[47], /trendStrengthText\(r.trend10_strength\)/);
+assert.match(cells[47], /trendStrengthText\(r.trend10_strength, "trend10"\)/);
 // 평단 배당율(추정, 2026-10-31)은 계좌표에만, 5년 배당성장 바로 오른쪽 — 보유 없는 행은 '-'
 assert.match(headers[28], /dividend_growth_5y/);
 assert.match(headers[29], /data-key="yield_on_cost"[\s\S]*평단[\s\S]*배당율/);

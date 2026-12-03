@@ -1599,10 +1599,10 @@ function renderTable() {
       <td>${perfText(r, "perf_10y", 1)}</td>
       <td class="group-start">${trendReturnText(r.trend_return)}</td>
       <td>${trendDeviationText(r.trend_deviation)}</td>
-      <td>${trendStrengthText(r.trend_strength)}</td>
+      <td>${trendStrengthText(r.trend_strength, "trend")}</td>
       <td class="group-start">${trendReturnText(r.trend10_return)}</td>
       <td>${trendDeviationText(r.trend10_deviation)}</td>
-      <td>${trendStrengthText(r.trend10_strength)}</td>
+      <td>${trendStrengthText(r.trend10_strength, "trend10")}</td>
       <td class="group-start">${marketCapMarkup(r)}</td>
       <td>${expenseRatioText(r.expense_ratio)}</td>
       <td>${noPosition ? "-" : earningsText(r.next_earnings_date)}</td>
