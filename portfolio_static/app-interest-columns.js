@@ -33,14 +33,14 @@ const INTEREST_COLUMNS = [
     cell: (r, group) => `${changeMarkup(r)}` },
   { key: "extended_change_pct", width: 62, label: "연장", headClass: "interest-leaf-head",
     cell: (r, group) => `${extendedChangeText(r) || "-"}` },
-  { key: "current_price", width: 88, label: "현재단가", headClass: "interest-leaf-head", always: true,
+  { key: "current_price", width: 92, label: "현재단가", headClass: "interest-leaf-head", always: true,
     cell: (r, group) => `${currentPriceMarkup(r)}` },
 
   { key: "drawdown_52w", width: 56, label: "<span>52주高</span><span>대비</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", ariaLabel: "52주 고점 대비",
     cell: (r, group) => `${signedPercentText(r.drawdown_52w, 1)}` },
   { key: "beta", width: 46, label: "β", headClass: "interest-leaf-head", title: BETA_TOOLTIP,
     cell: (r, group) => `${betaText(r.beta)}` },
-  { key: "beta_adj", width: 48, label: "β″", headClass: "interest-leaf-head", title: BETA_ADJ_TOOLTIP,
+  { key: "beta_adj", width: 50, label: "β″", headClass: "interest-leaf-head", title: BETA_ADJ_TOOLTIP,
     cell: (r, group) => `${betaText(r.beta_adj)}` },
 
   { key: "rsi_day", width: 36, label: "<span>RSI</span><span>(일)</span>", headClass: "indicator-head group-start interest-leaf-head", group: "momentum", cellClass: "group-start",
@@ -105,13 +105,13 @@ const INTEREST_COLUMNS = [
     cell: (r, group) => `${trendReturnText(r.trend_return)}` },
   { key: "trend_deviation", width: 60, label: "이탈폭", headClass: "interest-leaf-head", group: "trend", ariaLabel: "추세 이탈폭", title: "추세 이탈폭 = 최근 5년 배당 재투자 가격이 추세 직선에서 벗어난 폭의 표준편차(잔차 표준편차, 로그 기준 %)\n작을수록 직선처럼 꾸준하다. 가격이 많이 올랐는지와 무관하게 흔들림의 크기만 본다\n이력이 5년보다 짧으면 5년 기준으로 환산한다(× √(1260 ÷ 실제 일수)) — 짧은 이력이 꾸준해 보이지 않게\n예: ±47%(PLTR)는 큰 등락, ±8%(SPY)는 직선에 가까움",
     cell: (r, group) => `${trendDeviationText(r.trend_deviation)}` },
-  { key: "trend_strength", width: 48, label: "강도", headClass: "interest-leaf-head", group: "trend", ariaLabel: "추세 강도", title: "추세 강도 = ln(1 + 추세 수익률) ÷ 추세 이탈폭\n높을수록 흔들림에 비해 많이 올랐다. 분자는 연속복리 수익률이라 급등 종목도 복리로 부풀지 않는다\n예: 추세 수익률 +50%, 이탈폭 ±20% → 40.5 ÷ 20 = 2.03",
+  { key: "trend_strength", width: 52, label: "강도", headClass: "interest-leaf-head", group: "trend", ariaLabel: "추세 강도", title: "추세 강도 = ln(1 + 추세 수익률) ÷ 추세 이탈폭\n높을수록 흔들림에 비해 많이 올랐다. 분자는 연속복리 수익률이라 급등 종목도 복리로 부풀지 않는다\n예: 추세 수익률 +50%, 이탈폭 ±20% → 40.5 ÷ 20 = 2.03",
     cell: (r, group) => `${trendStrengthText(r.trend_strength, "trend")}` },
   { key: "trend10_return", width: 64, label: "수익률", headClass: "group-start interest-leaf-head", group: "trend10", cellClass: "group-start", ariaLabel: "10년 추세 수익률", title: "10년 추세 수익률 = 최근 10년 배당 재투자 가격의 로그값에 직선을 맞춘 기울기의 연율 환산(5년 추세와 같은 산식, 창만 10년)\n5년 추세가 좋아도 그 전 몇 년을 횡보했으면 여기서 낮아진다 — 오래 꾸준히 올랐는지 보는 값\n이력이 10년보다 짧으면 비워 둔다",
     cell: (r, group) => `${trendReturnText(r.trend10_return)}` },
   { key: "trend10_deviation", width: 60, label: "이탈폭", headClass: "interest-leaf-head", group: "trend10", ariaLabel: "10년 추세 이탈폭", title: "10년 추세 이탈폭 = 최근 10년 배당 재투자 가격이 추세 직선에서 벗어난 폭의 표준편차(잔차 표준편차, 로그 기준 %)\n작을수록 10년 내내 직선처럼 꾸준했다. 창이 길어 5년 이탈폭보다 큰 편이라 10년끼리만 비교한다\n예: CAH ±29%(2016~2020 횡보 뒤 급등), COST ±10%",
     cell: (r, group) => `${trendDeviationText(r.trend10_deviation)}` },
-  { key: "trend10_strength", width: 48, label: "강도", headClass: "interest-leaf-head", group: "trend10", ariaLabel: "10년 추세 강도", title: "10년 추세 강도 = ln(1 + 10년 추세 수익률) ÷ 10년 추세 이탈폭\n5년 강도는 높은데 10년 강도가 낮으면 최근에만 좋았던 종목이다\n예: CAH 5년 3.98 → 10년 0.55, COST 1.55 → 2.14",
+  { key: "trend10_strength", width: 52, label: "강도", headClass: "interest-leaf-head", group: "trend10", ariaLabel: "10년 추세 강도", title: "10년 추세 강도 = ln(1 + 10년 추세 수익률) ÷ 10년 추세 이탈폭\n5년 강도는 높은데 10년 강도가 낮으면 최근에만 좋았던 종목이다\n예: CAH 5년 3.98 → 10년 0.55, COST 1.55 → 2.14",
     cell: (r, group) => `${trendStrengthText(r.trend10_strength, "trend10")}` },
   { key: "market_cap_usd", width: 76, label: "시총/AUM", headClass: "group-start interest-leaf-head", cellClass: "group-start",
     cell: (r, group) => `${marketCapMarkup(r)}` },
@@ -168,7 +168,7 @@ const INTEREST_COLUMNS = [
   // 수집 종목으로 처음 등록한 날(tickers.added_date, 2026-12-03 사용자 지시). 모든 열 묶음에서 보인다.
   // 자리는 컨센서스 묶음 바로 다음, 찐관심·삭제 칸 앞(같은 날 사용자 지시로 맨 끝에서 옮김).
   // 관심목록 그룹에 넣은 날(created_at)은 2026-06-14 일괄 이관·그룹 이동으로 실제 시작일과 어긋나 쓰지 않는다.
-  { key: "added_date", width: 66, label: "<span>수집</span><span>등록</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", always: true,
+  { key: "added_date", width: 76, label: "<span>수집</span><span>등록</span>", headClass: "indicator-head group-start interest-leaf-head", cellClass: "group-start", always: true,
     ariaLabel: "수집 등록일", title: "가격 수집 종목으로 처음 등록한 날",
     cell: (r, group) => shortDateText(r.added_date) },
   // 맨 끝 칸: 찐관심 별 + 삭제(2026-10-30 별을 종목명 앞에서 이리로 옮김)
