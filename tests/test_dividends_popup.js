@@ -53,6 +53,18 @@ assert.match(html, /id="dividendFilters"[\s\S]*?id="dividendOwnerSegments"[\s\S]
   assert.deepEqual(bands, ['A', '+', 'B*', 'C', 'D']);
 }
 
+// 수량은 소수점 없이 반올림, 금액·세율·환율은 자릿수 고정(2026-12-05 사용자 지시 — 소수점이 세로로 맞게)
+{
+  const c = h.loadScripts(h.createContext());
+  assert.equal(c.dividendQtyText(388.6), '389');
+  assert.equal(c.dividendQtyText(1202), '1,202');
+  assert.equal(c.dividendTableMoneyText(51.9, 'USD'), '$51.90');
+  assert.equal(c.dividendTableMoneyText(48694, 'KRW'), '₩48,694');
+  assert.equal(c.dividendTableFxText(1316.4), '1,316.4');
+  assert.equal(c.dividendTableFxText(1318), '1,318.0');
+  assert.match(css, /\.dividend-list th:nth-child\(5\),[\s\S]*?\.dividend-list th:nth-child\(11\) \{\s*text-align: right;/);
+}
+
 // ── 동작 ──
 const ctx = h.loadScripts(h.createContext());
 const els = new Map();

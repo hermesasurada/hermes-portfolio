@@ -195,13 +195,14 @@ function renderDividendTable() {
     const meta = typeof findTickerMeta === "function" ? findTickerMeta(row.ticker) : null;
     return `<td class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span></td>`;
   };
+  // 금액·세율·환율은 자릿수를 고정해 오른쪽 정렬에서 소수점이 세로로 맞게 한다(2026-12-05 사용자 지적 '정렬이 이상해')
   const taxRateText = value => {
     const rate = Number(value);
-    return Number.isFinite(rate) && rate !== 0 ? numberText(rate, 2) : "-";
+    return Number.isFinite(rate) && rate !== 0 ? fixedDigits(rate, 2) : "-";
   };
   const taxMoneyText = (value, currency) => {
     const tax = Number(value);
-    return Number.isFinite(tax) && tax !== 0 ? dividendMoneyText(tax, currency) : "-";
+    return Number.isFinite(tax) && tax !== 0 ? dividendTableMoneyText(tax, currency) : "-";
   };
   const today = todayLocal();
   const payDateValue = row => {
@@ -286,11 +287,11 @@ function renderDividendTable() {
       <td class="dividend-yield"></td>
       <td></td>
       <td>${dividendQtyCell(item.row)}</td>
-      <td>${dividendMoneyText(item.row.gross, item.row.currency)}</td>
+      <td>${dividendTableMoneyText(item.row.gross, item.row.currency)}</td>
       <td class="tax-dividend">${taxMoneyText(item.row.tax, item.row.currency)}</td>
       <td class="tax-rate">${taxRateText(item.row.tax_rate)}</td>
-      <td class="net-dividend">${dividendMoneyText(item.row.net, item.row.currency)}</td>
-      <td class="fx-rate">${dividendFxText(item.row.fx_rate)}</td>
+      <td class="net-dividend">${dividendTableMoneyText(item.row.net, item.row.currency)}</td>
+      <td class="fx-rate">${dividendTableFxText(item.row.fx_rate)}</td>
       <td class="net-krw">${dividendKrwText(item.row.net_krw)}</td>
       <td class="dividend-growth"></td>
       <td class="dividend-ex-date"></td>
@@ -305,11 +306,11 @@ function renderDividendTable() {
       <td class="dividend-yield">${dividendYieldChip(item.row.dividend_yield)}</td>
       <td>${dividendAmountCell(item.row)}</td>
       <td>${dividendQtyCell(item.row)}</td>
-      <td>${dividendMoneyText(item.row.gross, item.row.currency)}</td>
+      <td>${dividendTableMoneyText(item.row.gross, item.row.currency)}</td>
       <td class="tax-dividend">${taxMoneyText(item.row.tax, item.row.currency)}</td>
       <td class="tax-rate">${taxRateText(item.row.tax_rate)}</td>
-      <td class="net-dividend">${dividendMoneyText(item.row.net, item.row.currency)}</td>
-      <td class="fx-rate">${dividendFxText(item.row.fx_rate)}</td>
+      <td class="net-dividend">${dividendTableMoneyText(item.row.net, item.row.currency)}</td>
+      <td class="fx-rate">${dividendTableFxText(item.row.fx_rate)}</td>
       <td class="net-krw">${dividendKrwText(item.row.net_krw)}</td>
       <td class="dividend-growth">${signedPercentText(item.row.dividend_growth_5y, 1)}</td>
       <td class="dividend-ex-date">${dateCell(item.row.ex_date, item.row.ex_date_estimated)}</td>
@@ -659,9 +660,22 @@ function dividendRowContinues(previous, item) {
     && (a.currency || "") === (b.currency || "");
 }
 
+// 배당 표 수량은 소수점 없이 반올림해 보인다(2026-12-05 사용자 지시). 세전·세후 계산은 서버의 원래 수량 그대로.
+function dividendQtyText(value) {
+  return fmt.format(Math.round(Number(value) || 0));
+}
+// 배당 표 금액: 원·엔은 정수, 그 밖은 소수 둘째 자리 고정(소수점이 세로로 맞게). 일정·이력 팝업은 dividendMoneyText 그대로.
+function dividendTableMoneyText(v, currency) {
+  if (v == null || !Number.isFinite(Number(v))) return "-";
+  const digits = currency === "KRW" || currency === "JPY" ? 0 : 2;
+  return `${dividendCurrencyPrefix(currency)}${Number(v).toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+function dividendTableFxText(v) {
+  return v != null && Number.isFinite(Number(v)) ? fixedDigits(Number(v), 1) : "-";
+}
 function dividendQtyCell(row) {
   const qty = Number(row.qty) || 0;
-  const text = qtyFmt.format(qty);
+  const text = dividendQtyText(qty);
   const holding = Number(row.holding_qty);
   if (!Number.isFinite(holding) || Math.abs(holding - qty) < 1e-9) return text;
   const exDate = row.ex_date ? dividendDateText(row.ex_date) : "배당락일";

@@ -1838,27 +1838,27 @@ th:first-child, td:first-child { text-align: left; }
 }
 .dividend-list th:nth-child(7),
 .dividend-list td:nth-child(7) {
-  width: 64px;
+  width: 84px;
 }
 .dividend-list th:nth-child(8),
 .dividend-list td:nth-child(8) {
-  width: 58px;
+  width: 76px;
 }
 .dividend-list th:nth-child(9),
 .dividend-list td:nth-child(9) {
-  width: 46px;
+  width: 56px;
 }
 .dividend-list th:nth-child(10),
 .dividend-list td:nth-child(10) {
-  width: 64px;
+  width: 84px;
 }
 .dividend-list th:nth-child(11),
 .dividend-list td:nth-child(11) {
-  width: 62px;
+  width: 80px;
 }
 .dividend-list th:nth-child(12),
 .dividend-list td:nth-child(12) {
-  width: 76px;
+  width: 84px;
 }
 .dividend-list th:nth-child(13),
 .dividend-list td:nth-child(13) {
@@ -2094,6 +2094,16 @@ tr.dividend-month-row:hover td {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
+}
+/* 세전~실지급액 폭(2026-12-05 사용자 지적 '간격이 너무 타이트'): 가장 넓은 값(₩140,634 59px·₩65,896 52px·1,316.4 52px·
+   15.00 37px)에 좌우 여백 + 숫자 사이 12px 이상을 더했다. 값 자릿수가 늘면 다시 잴 것.
+   숫자 열 머리글은 값과 같이 오른쪽 정렬 — 예전엔 수량·세전·세율·환율 머리글만 가운데라 열이 비뚤어 보였다. */
+.dividend-list th:nth-child(5),
+.dividend-list th:nth-child(6),
+.dividend-list th:nth-child(7),
+.dividend-list th:nth-child(9),
+.dividend-list th:nth-child(11) {
+  text-align: right;
 }
 /* 세금·세후·실지급액·배당율·5년 성장 */
 .dividend-list th:nth-child(4),
