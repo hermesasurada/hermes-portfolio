@@ -164,7 +164,9 @@ def dedupe_dividend_event_rows(event_rows: list, splits: list[dict] | None = Non
     """
     splits = splits or []
     deduped: list = []
-    for event in event_rows:
+    # The backward window break (line below) requires non-decreasing entitlement_date.
+    ordered_rows = sorted(event_rows, key=lambda event: entitlement_date(event) or date.min)
+    for event in ordered_rows:
         event_date = entitlement_date(event)
         currency = str(event["currency"] or "").upper()
         source = str(event["source"] or "").lower()

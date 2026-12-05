@@ -8,6 +8,7 @@ import re
 import sqlite3
 import urllib.request
 from datetime import datetime
+from functools import lru_cache
 from urllib.parse import quote
 
 from .paths import KST
@@ -204,13 +205,12 @@ def yfinance_dividend_yield(raw: dict | str | None) -> float | None:
     return finite_float(dividend_yield)
 
 
-def yfinance_profile_metrics(raw: dict | str | None) -> dict:
-    """관심목록 전용 기업 프로필 지표를 yfinance info에서 정규화한다.
+@lru_cache(maxsize=2048)
+def _yfinance_profile_metrics_str(raw: str) -> tuple[tuple[str, object], ...]:
+    return tuple(_yfinance_profile_metrics_dict(_yfinance_info(raw)).items())
 
-    캐시의 raw_json(문자열)과 신규 수집 직후 info(dict)를 모두 받아 기존
-    캐시도 재수집 없이 바로 사용할 수 있게 한다.
-    """
-    info = _yfinance_info(raw)
+
+def _yfinance_profile_metrics_dict(info: dict) -> dict:
     result = {
         field: finite_float(info.get(source_field))
         for field, source_field in YFINANCE_PROFILE_FIELDS.items()
@@ -223,6 +223,17 @@ def yfinance_profile_metrics(raw: dict | str | None) -> dict:
     # 캐시의 과거 배당률도 raw_json을 기준으로 다시 검증해 즉시 교정한다.
     result["dividend_yield"] = yfinance_dividend_yield(info)
     return result
+
+
+def yfinance_profile_metrics(raw: dict | str | None) -> dict:
+    """관심목록 전용 기업 프로필 지표를 yfinance info에서 정규화한다.
+
+    캐시의 raw_json(문자열)과 신규 수집 직후 info(dict)를 모두 받아 기존
+    캐시도 재수집 없이 바로 사용할 수 있게 한다.
+    """
+    if isinstance(raw, str):
+        return dict(_yfinance_profile_metrics_str(raw))
+    return _yfinance_profile_metrics_dict(_yfinance_info(raw))
 
 
 def stats_cache_expires_today() -> bool:
@@ -374,13 +385,16 @@ def fetch_naver_etf_total_fee(ticker: str) -> float | None:
     return finite_float(obj.get("totalFee"))
 
 
-def naver_profile_metrics(raw: dict | str | None) -> dict:
-    """네이버 원본에 함께 담아 둔 야후 info·ETF 보수에서 보조 지표를 꺼낸다(배당율은 네이버 값을 쓴다)."""
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            raw = {}
+@lru_cache(maxsize=2048)
+def _naver_profile_metrics_str(raw: str) -> tuple[tuple[str, object], ...]:
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return ()
+    return tuple(_naver_profile_metrics_dict(parsed).items())
+
+
+def _naver_profile_metrics_dict(raw: object) -> dict:
     if not isinstance(raw, dict):
         return {}
     result: dict = {}
@@ -392,6 +406,13 @@ def naver_profile_metrics(raw: dict | str | None) -> dict:
     if fee is not None:
         result["expense_ratio"] = fee
     return result
+
+
+def naver_profile_metrics(raw: dict | str | None) -> dict:
+    """네이버 원본에 함께 담아 둔 야후 info·ETF 보수에서 보조 지표를 꺼낸다(배당율은 네이버 값을 쓴다)."""
+    if isinstance(raw, str):
+        return dict(_naver_profile_metrics_str(raw))
+    return _naver_profile_metrics_dict(raw)
 
 
 def fetch_naver_fundamentals(ticker: str) -> tuple[dict, dict]:
@@ -424,35 +445,29 @@ def fetch_naver_fundamentals(ticker: str) -> tuple[dict, dict]:
 
 
 def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_stale: bool = True) -> dict[str, dict]:
-    earnings_by_ticker = {
-        row["ticker"]: row["next_earnings_date"]
-        for row in conn.execute(
-            """
-            SELECT ticker, next_earnings_date
-            FROM tickers
-            WHERE ticker IS NOT NULL AND TRIM(ticker) <> ''
-            """
-        ).fetchall()
-    }
-    ticker_meta = {
-        row["ticker"]: {
-            "name": row["name"] or row["ticker"],
+    earnings_by_ticker: dict[str, str | None] = {}
+    ticker_meta: dict[str, dict] = {}
+    for row in conn.execute(
+        """
+        SELECT ticker, next_earnings_date,
+               COALESCE(NULLIF(display_name, ''), name, ticker) AS name,
+               category, currency
+        FROM tickers
+        WHERE ticker IS NOT NULL AND TRIM(ticker) <> ''
+        """
+    ).fetchall():
+        tk = row["ticker"]
+        earnings_by_ticker[tk] = row["next_earnings_date"]
+        ticker_meta[tk] = {
+            "name": row["name"] or tk,
             "category": row["category"],
             "currency": row["currency"],
         }
-        for row in conn.execute(
-            """
-            SELECT ticker, COALESCE(NULLIF(display_name, ''), name, ticker) AS name, category, currency
-            FROM tickers
-            WHERE ticker IS NOT NULL AND TRIM(ticker) <> ''
-            """
-        ).fetchall()
-    }
     now_ts = datetime.now().timestamp()
-    cached_items = load_stats_cache_items(conn, tickers, now_ts)
-    # Read-only API requests must keep serving the last collected fundamentals
-    # after the refresh TTL expires. The collector owns refreshing stale rows.
+    # Read-only API requests (refresh_stale=False) serve cached rows regardless of TTL,
+    # so one query suffices instead of scanning ticker_stats_cache twice.
     stale_items = load_stats_cache_items(conn, tickers, now_ts, fresh_only=False)
+    cached_items = load_stats_cache_items(conn, tickers, now_ts) if refresh_stale else stale_items
     result: dict[str, dict] = {}
     for ticker in tickers:
         cached = cached_items.get(ticker)

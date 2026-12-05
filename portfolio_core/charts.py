@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from datetime import date, datetime, timedelta
 from itertools import groupby
 
@@ -57,32 +58,119 @@ def _ichimoku_values(highs, lows, raw_spans) -> dict[str, float]:
     return item
 
 
-def _chart_interval_ichimoku_series(points, interval: str, projection=None) -> dict[str, dict[str, float]]:
+class _SlidingExtremum:
+    """O(1)-amortized sliding window max/min for Ichimoku daily bars."""
+    __slots__ = ("window", "is_max", "q")
+
+    def __init__(self, window: int, is_max: bool) -> None:
+        self.window = window
+        self.is_max = is_max
+        self.q: deque[tuple[int, float]] = deque()
+
+    def push(self, idx: int, val: float) -> float:
+        q = self.q
+        cutoff = idx - self.window
+        while q and q[0][0] <= cutoff:
+            q.popleft()
+        if self.is_max:
+            while q and q[-1][1] <= val:
+                q.pop()
+        else:
+            while q and q[-1][1] >= val:
+                q.pop()
+        q.append((idx, val))
+        return q[0][1]
+
+
+def _chart_interval_ichimoku_series(
+    points,
+    interval: str,
+    projection=None,
+    projection_only: bool = False,
+) -> dict[str, dict[str, float]]:
     """Full-history weekly/monthly values as of each daily point, before trimming.
 
     Updating the current bucket in place avoids future-day leakage when a custom
     range ends midweek/month. Daily closes substitute only for missing H/L.
     """
+    if projection_only and interval == "day" and len(points) > 78:
+        points = points[-78:]
     highs, lows, raw_spans = [], [], []
     overlay = {}
     previous_key = None
+    # Cache max/min of the preceding (W-1) completed buckets so intra-bucket daily
+    # updates run in O(1) instead of rescanning up to 52 bars every day.
+    prev_h9 = prev_l9 = prev_h26 = prev_l26 = prev_h52 = prev_l52 = 0.0
+    prefix_tenkan = f"ichi_{interval}_tenkan"
+    prefix_kijun = f"ichi_{interval}_kijun"
+    prefix_span_a = f"ichi_{interval}_span_a"
+    prefix_span_b = f"ichi_{interval}_span_b"
+    is_month = interval == "month"
+    is_week = interval == "week"
+
     for point in points:
-        day = date.fromisoformat(point["date"])
-        key = ((day.year, day.month) if interval == "month" else
-               day.toordinal() - day.weekday() if interval == "week" else day.toordinal())
-        high = float(point["high"] if point.get("high") is not None else point["close"])
-        low = float(point["low"] if point.get("low") is not None else point["close"])
+        d_str = point["date"]
+        if is_month:
+            key = (int(d_str[0:4]), int(d_str[5:7]))
+        elif is_week:
+            day = parse_iso_date(d_str)
+            key = day.toordinal() - day.weekday()
+        else:
+            key = d_str
+        raw_h = point.get("high")
+        raw_l = point.get("low")
+        high = float(raw_h if raw_h is not None else point["close"])
+        low = float(raw_l if raw_l is not None else point["close"])
         if key != previous_key:
+            n_prev = len(highs)
+            if n_prev >= 8:
+                prev_h9 = max(highs[-8:])
+                prev_l9 = min(lows[-8:])
+            if n_prev >= 25:
+                prev_h26 = max(highs[-25:])
+                prev_l26 = min(lows[-25:])
+            if n_prev >= 51:
+                prev_h52 = max(highs[-51:])
+                prev_l52 = min(lows[-51:])
             highs.append(high)
             lows.append(low)
+            cur_h, cur_l = high, low
+            new_bucket = True
+            previous_key = key
         else:
-            highs[-1] = max(highs[-1], high)
-            lows[-1] = min(lows[-1], low)
-        previous_key = key
-        overlay[point["date"]] = {
-            key.replace("ichi_", f"ichi_{interval}_", 1): value
-            for key, value in _ichimoku_values(highs, lows, raw_spans).items()
-        }
+            cur_h = highs[-1]
+            if high > cur_h:
+                cur_h = high
+                highs[-1] = cur_h
+            cur_l = lows[-1]
+            if low < cur_l:
+                cur_l = low
+                lows[-1] = cur_l
+            new_bucket = False
+
+        n = len(highs)
+        tenkan = ((prev_h9 if prev_h9 > cur_h else cur_h) + (prev_l9 if prev_l9 < cur_l else cur_l)) / 2 if n >= 9 else None
+        kijun = ((prev_h26 if prev_h26 > cur_h else cur_h) + (prev_l26 if prev_l26 < cur_l else cur_l)) / 2 if n >= 26 else None
+        span_a = (tenkan + kijun) / 2 if tenkan is not None and kijun is not None else None
+        span_b = ((prev_h52 if prev_h52 > cur_h else cur_h) + (prev_l52 if prev_l52 < cur_l else cur_l)) / 2 if n >= 52 else None
+        spans = (span_a, span_b)
+        if new_bucket:
+            raw_spans.append(spans)
+        else:
+            raw_spans[-1] = spans
+        if not projection_only:
+            item = {}
+            if tenkan is not None:
+                item[prefix_tenkan] = tenkan
+            if kijun is not None:
+                item[prefix_kijun] = kijun
+            if n > 26:
+                sa, sb = raw_spans[-27]
+                if sa is not None:
+                    item[prefix_span_a] = sa
+                if sb is not None:
+                    item[prefix_span_b] = sb
+            overlay[d_str] = item
     if projection is not None and points:
         pending = [(None, None)] * max(0, 26 - len(raw_spans)) + raw_spans[-26:]
         projection.extend({key: value for key, value in zip(("ichi_span_a", "ichi_span_b"), spans)
@@ -117,40 +205,59 @@ def _chart_overlay_series(rows) -> dict[str, dict[str, float | None]]:
     daily_prices에서 계산한다. 차트 한 종목 단위라 비용은 작고 별도 DB 컬럼을 늘리지 않는다.
     """
     closes: list[float] = []
-    highs: list[float] = []
-    lows: list[float] = []
     overlay: dict[str, dict[str, float | None]] = {}
     raw_spans: list[tuple[float | None, float | None]] = []
     sma_sums = {20: 0.0, 50: 0.0, 200: 0.0}
+    h9, l9 = _SlidingExtremum(9, True), _SlidingExtremum(9, False)
+    h26, l26 = _SlidingExtremum(26, True), _SlidingExtremum(26, False)
+    h52, l52 = _SlidingExtremum(52, True), _SlidingExtremum(52, False)
 
-    for row in rows:
+    for idx, row in enumerate(rows):
         close = float(row["close"])
         high = float(row["high"] if row["high"] is not None else close)
         low = float(row["low"] if row["low"] is not None else close)
         closes.append(close)
-        highs.append(high)
-        lows.append(low)
+        n = idx + 1
 
         item: dict[str, float | None] = {}
         # Full daily history, before response-window trimming. Never invent a
         # partial-window average for newly listed stocks.
         for period in sma_sums:
             sma_sums[period] += close
-            if len(closes) > period:
-                sma_sums[period] -= closes[-period - 1]
-            if len(closes) >= period:
+            if n > period:
+                sma_sums[period] -= closes[idx - period]
+            if n >= period:
                 item[f"sma_{period}"] = sma_sums[period] / period
 
-        if len(closes) >= 20:
+        if n >= 20:
             window = closes[-20:]
-            avg = _mean(window)
-            variance = _mean([(value - avg) ** 2 for value in window])
+            avg = sum(window) / 20
+            variance = sum((value - avg) ** 2 for value in window) / 20
             deviation = variance ** 0.5
             item["bb_mid"] = avg
             item["bb_upper"] = avg + deviation * 2
             item["bb_lower"] = avg - deviation * 2
 
-        item.update(_ichimoku_values(highs, lows, raw_spans))
+        mh9, ml9 = h9.push(idx, high), l9.push(idx, low)
+        mh26, ml26 = h26.push(idx, high), l26.push(idx, low)
+        mh52, ml52 = h52.push(idx, high), l52.push(idx, low)
+        tenkan = (mh9 + ml9) / 2 if n >= 9 else None
+        kijun = (mh26 + ml26) / 2 if n >= 26 else None
+        if tenkan is not None:
+            item["ichi_tenkan"] = tenkan
+        if kijun is not None:
+            item["ichi_kijun"] = kijun
+        spans = (
+            (tenkan + kijun) / 2 if tenkan is not None and kijun is not None else None,
+            (mh52 + ml52) / 2 if n >= 52 else None,
+        )
+        raw_spans.append(spans)
+        if n > 26:
+            sa, sb = raw_spans[-27]
+            if sa is not None:
+                item["ichi_span_a"] = sa
+            if sb is not None:
+                item["ichi_span_b"] = sb
 
         overlay[row["date"]] = item
 
@@ -329,7 +436,9 @@ def load_price_chart(
     ichimoku_projection = {}
     for interval in ("day", "week", "month"):
         projection = []
-        interval_overlay = _chart_interval_ichimoku_series(calculation_points, interval, projection)
+        interval_overlay = _chart_interval_ichimoku_series(
+            calculation_points, interval, projection, projection_only=(interval == "day")
+        )
         ichimoku_projection[interval] = projection
         if interval != "day":
             for point in points:

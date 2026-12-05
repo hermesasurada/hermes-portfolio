@@ -22,9 +22,10 @@ def _include_schedule_ticker(ticker: str, name: str, category: str | None, curre
     return ticker_scope(ticker, name, category, currency) in {"kr_stock", "kr_etf", "overseas"}
 
 
-def _ticker_kind(ticker: str, *names: str | None) -> str:
+def _ticker_kind(ticker: str, *names: str | None, etf_cache: dict | None = None) -> str:
     """일정 팝업의 개별/ETF 구분. 이름으로 안 잡히는 일본 ETF는 구성종목 수집 결과로 잡는다."""
-    if any(asset_class(ticker, name or "") == "etf" for name in names) or ticker in etf_holdings._cache():
+    cache = etf_holdings._cache() if etf_cache is None else etf_cache
+    if any(asset_class(ticker, name or "") == "etf" for name in names) or ticker in cache:
         return "etf"
     return "stock"
 
@@ -111,6 +112,7 @@ def load_schedule(
             """
         ).fetchall()
 
+    etf_cache = etf_holdings._cache()
     ticker_meta = {
         str(row["ticker"]).upper(): {
             "ticker": str(row["ticker"]).upper(),
@@ -119,7 +121,7 @@ def load_schedule(
             "market_cap_currency": row["currency"],
             "market_cap": row["market_cap"],
             "earnings_date": row["next_earnings_date"],
-            "kind": _ticker_kind(str(row["ticker"]).upper(), row["raw_name"], row["name"]),
+            "kind": _ticker_kind(str(row["ticker"]).upper(), row["raw_name"], row["name"], etf_cache=etf_cache),
         }
         for row in ticker_rows
     }

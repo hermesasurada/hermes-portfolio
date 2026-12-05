@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Any
 
 from .paths import KST
@@ -42,14 +43,38 @@ def shift_months(day: date, months: int) -> date:
     return date(year, month, min(day.day, month_lengths[month - 1]))
 
 
+@lru_cache(maxsize=8192)
+def _parse_iso_date_str(text: str) -> date | None:
+    if (
+        len(text) == 10
+        and text[4] == "-"
+        and text[7] == "-"
+        and text[0:4].isascii()
+        and text[0:4].isdigit()
+        and text[5:7].isdigit()
+        and text[8:10].isdigit()
+    ):
+        try:
+            return date(int(text[0:4]), int(text[5:7]), int(text[8:10]))
+        except ValueError:
+            return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
 def parse_iso_date(value: Any) -> date | None:
     """'YYYY-MM-DD...' 앞 10자를 date로. 실패 시 None."""
     if not value:
         return None
-    try:
-        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
-    except ValueError:
-        return None
+    if isinstance(value, str):
+        return _parse_iso_date_str(value[:10])
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return _parse_iso_date_str(str(value)[:10])
 
 
 def to_iso_text(value: Any) -> str | None:
