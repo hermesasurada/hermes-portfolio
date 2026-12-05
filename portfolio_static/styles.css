@@ -1296,9 +1296,10 @@ a.hero-index-item:focus-visible { outline: 2px solid var(--focus); outline-offse
   min-width: 100%;
   table-layout: fixed;
 }
+/* 칸 여백은 계좌표·배당 팝업과 같은 6px(2026-12-05 사용자 지시 '정렬/간격 통일') */
 .interest-detail-list th,
 .interest-detail-list td {
-  padding: 9px 5px;
+  padding: 9px 6px;
   text-align: right;
 }
 .interest-detail-list th {
@@ -1317,7 +1318,7 @@ a.hero-index-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 }
 .interest-detail-list thead .interest-group-head th[rowspan] {
   height: calc(22px + var(--table-head-height));
-  padding: 8px 5px;
+  padding: 8px 6px;
   font-size: 12px;
   letter-spacing: 0;
   color: var(--muted);
@@ -1345,7 +1346,7 @@ a.hero-index-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 #interestTableWrap .interest-detail-list td:has(+ .group-start),
 #interestTableWrap .interest-detail-list th:has(+ .hidden + .group-start),
 #interestTableWrap .interest-detail-list td:has(+ .hidden + .group-start) {
-  padding-right: 9px;
+  padding-right: 10px;   /* 세 표 공통: 세로선 앞 10px · 세로선 뒤 8px (2026-12-05) */
 }
 .interest-detail-list th.logo-col {
   text-align: center;
@@ -1433,13 +1434,6 @@ a.hero-index-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .interest-detail-list th[data-interest-col="5"],
 .interest-detail-list td[data-interest-col="5"] {
   width: 112px;
-}
-/* 표시 열이 줄어도 모멘텀 스타일은 해당 지표에만 적용한다. */
-.interest-detail-list th[data-interest-group="momentum"],
-.interest-detail-list td[data-interest-group="momentum"] {
-  width: 48px;
-  padding-left: 2px;
-  padding-right: 2px;
 }
 .interest-detail-list .indicator-head span {
   display: block;
@@ -2146,14 +2140,11 @@ tr.dividend-month-row:hover td {
 #detailTableWrap thead tr:first-child th:nth-child(n+13):nth-child(-n+18),
 #detailTableWrap td:nth-child(n+13):nth-child(-n+18) {
   min-width: calc(32px * var(--col-scale, 1));
-  padding-left: 1px;
-  padding-right: 1px;
-} /* RSI/BB — 값은 2~3자리라 32px(2026-11-09 사용자 지시로 43→32) */
+} /* RSI/BB — 값은 2~3자리라 32px(2026-11-09 사용자 지시로 43→32). 여백은 2026-12-05부터 다른 칸과 같은 6px —
+     1px이던 때는 틴트 칩이 옆 칸·세로선에 붙었다. 두 자리 값(20px)+여백 12px = 32px라 최소폭은 그대로다. */
 #detailTableWrap thead tr:first-child th.ma-distance-col,
 #detailTableWrap td.ma-distance-col {
   min-width: calc(56px * var(--col-scale, 1));
-  padding-left: 4px;
-  padding-right: 4px;
 } /* 20/50/200일선 이격률(19~21) — 최장 값 "▼17.4%"(42px)+여백, 2026-11-09 76→56 */
 #detailTableWrap td:nth-child(22),
 #detailTableWrap td:nth-child(23) { min-width: calc(46px * var(--col-scale, 1)); } /* P/E */
@@ -2238,7 +2229,18 @@ tr.dividend-month-row:hover td {
 #detailTableWrap th:not(.hidden):has(+ .group-start),
 #detailTableWrap td:not(.hidden):has(+ .group-start),
 #detailTableWrap th:not(.hidden):has(+ .hidden + .group-start),
-#detailTableWrap td:not(.hidden):has(+ .hidden + .group-start) { padding-right: 8px; }
+#detailTableWrap td:not(.hidden):has(+ .hidden + .group-start) { padding-right: 10px; }
+/* 세로선 뒤 칸도 관심목록·배당 팝업과 같은 8px — 값이 선에 붙지 않게(2026-12-05 사용자 지시) */
+#detailTableWrap th.group-start:not(.logo-col),
+#detailTableWrap td.group-start { padding-left: 8px; }
+/* 숫자 열 머리글은 값과 같이 오른쪽 정렬(2026-12-05 사용자 지시 '정렬 통일' — 배당 팝업과 같은 규칙).
+   묶음 이름(배당·추세 5년 …)이 있는 위 행 칸은 가운데 그대로, 로고·종목·찐관심 칸은 제 정렬 그대로. */
+#detailTableWrap thead .detail-group-head th[rowspan]:not(.logo-col):not(.name-head),
+#detailTableWrap thead .detail-col-head th,
+#interestTableWrap .interest-detail-list thead .interest-group-head th[rowspan]:not([data-interest-col="0"]):not([data-interest-col="1"]):not(.interest-delete-col),
+#interestTableWrap .interest-detail-list thead .interest-col-head th:not(.interest-delete-col) {
+  text-align: right;
+}
 /* 행 처리 단일화: 지브라+보더+호버 3중첩에서 보더+호버만 남김 */
 tr:hover td { background: var(--surface-hover); }
 tbody tr.index-row td {
@@ -2501,8 +2503,8 @@ tr:hover .fav-star,
 }
 /* RSI·BB 값의 치우침은 바탕 틴트(--tone, format.js indicatorToneAttr). 음수 여백으로 칸 폭은 그대로 둔다. */
 .indicator-tone {
-  /* 계좌표 RSI·BB 칸은 오른쪽 여백이 1px이라 틴트가 넘치면 잘린다 — 오른쪽은 1px만 내민다. */
-  margin: -1px -1px -1px -3px;
+  /* 틴트는 숫자 양옆으로 3px씩 내민다 — 칸 여백(6px) 안이라 칩과 세로선·옆 칸 사이에 3px 이상 남는다(2026-12-05). */
+  margin: -1px -3px;
   padding: 1px 3px;
   border-radius: 4px;
   background: var(--tone, transparent);
@@ -5919,8 +5921,9 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
     --list-icon-size: 24px;
     --table-head-height: 34px;
     /* 컬럼 폭 일괄 축소 — 계좌표는 min-width, 관심목록은 colgroup에 곱해진다.
-       내용보다 좁아지지는 않으므로(nowrap + auto/fixed) 숫자가 잘리지 않는다. */
-    --col-scale: .84;
+       관심목록은 고정 레이아웃이라 내용보다 좁아지면 잘린다. PC 폭을 '값+여백'에 맞춘 뒤(2026-12-05)엔
+       글자 11/12·여백 4/6을 따져 .9가 최소다(.84에선 52주·실적일·수집등록 등이 1~2px 잘렸다). */
+    --col-scale: .9;
   }
   /* 셀렉터를 나열로 푼 이유: :is()에 #id를 섞으면 특이도가 id급으로 올라가
      관심목록 그룹 라벨 띠(22px)의 자체 규칙까지 덮어써 헤더가 되레 두꺼워진다. */
@@ -5941,6 +5944,18 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   }
   :is(#detailTableWrap, .dividend-list, .interest-detail-list, .tx-list)
     :is(th, td).group-start {
+    padding-left: 6px;
+  }
+  /* 세로선 앞뒤 여백도 좁은 화면에선 6px — PC 규칙(앞 10·뒤 8)이 id 특이도라 여기서 같은 특이도로 되돌린다.
+     관심목록은 고정 레이아웃이라 PC 여백 그대로면 수집등록·투자의견이 1~6px 잘렸다(2026-12-05 실측). */
+  #interestTableWrap .interest-detail-list :is(th, td):has(+ .group-start),
+  #interestTableWrap .interest-detail-list :is(th, td):has(+ .hidden + .group-start),
+  #detailTableWrap :is(th, td):not(.hidden):has(+ .group-start),
+  #detailTableWrap :is(th, td):not(.hidden):has(+ .hidden + .group-start) {
+    padding-right: 6px;
+  }
+  #interestTableWrap .interest-detail-list :is(th, td).group-start,
+  #detailTableWrap :is(th, td).group-start:not(.logo-col) {
     padding-left: 6px;
   }
   :is(#detailTableWrap, .dividend-list, .interest-detail-list, .tx-list)

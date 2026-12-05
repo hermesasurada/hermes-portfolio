@@ -11,6 +11,11 @@ const pctFmt = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximu
 function fixedDigits(value, digits) {
   return Number(value).toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+// 네 자리 이상 값은 소수를 떼어 칸 폭을 지킨다(2026-12-05 사용자 지시 '값의 길이를 고려해 최소 여백 확보') —
+// 영업이익률 -120,515.6%·EV/EBITDA -20,712.5 같은 극단값이 칸을 넘쳐 잘렸다. 1,000 미만은 자릿수 그대로.
+function compactDigits(value, digits) {
+  return Math.abs(Number(value)) >= 1000 ? 0 : digits;
+}
 const btcQtyFmt = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 8 });
 // 수량은 소수 첫째 자리까지(2026-11-30 사용자 지시, 소수 주식 QLD 388.26139 → 388.3). 정수 주식은 끝자리 0을 붙이지 않는다.
 // 비트코인만 예외(0.47 BTC가 0.5가 된다) — 거래 화면은 8자리, 보유 표는 둘째 자리 그대로.
@@ -237,7 +242,7 @@ function signedPercentText(v, digits = 2) {
   const n = Number(v);
   if (!Number.isFinite(n)) return "-";
   const { cls, arrow } = changeDirection(n);
-  return `<span class="${cls}"><span aria-hidden="true">${arrow}</span>${fixedDigits(Math.abs(n), digits)}%</span>`;
+  return `<span class="${cls}"><span aria-hidden="true">${arrow}</span>${fixedDigits(Math.abs(n), compactDigits(n, digits))}%</span>`;
 }
 // 값 없음(null·undefined·"")은 null — Number(null)이 0이라 그대로 넘기면 ETF·코인의 배당성향이 "0%"로 보인다.
 function optionalNumber(value) {
@@ -248,7 +253,7 @@ function optionalNumber(value) {
 function fractionPercentText(v, digits = 1) {
   const n = optionalNumber(v);
   if (n === null) return "-";
-  return `${fixedDigits(n * 100, digits)}%`;
+  return `${fixedDigits(n * 100, compactDigits(n * 100, digits))}%`;
 }
 function fractionSignedPercentText(v, digits = 1) {
   const n = optionalNumber(v);
@@ -257,7 +262,7 @@ function fractionSignedPercentText(v, digits = 1) {
 function rawPercentText(v, digits = 1) {
   const n = optionalNumber(v);
   if (n === null) return "-";
-  return `${fixedDigits(n, digits)}%`;
+  return `${fixedDigits(n, compactDigits(n, digits))}%`;
 }
 function freeCashFlowText(v, currency) {
   return marketCapText(v, currency);
@@ -343,7 +348,7 @@ function dividendKrwText(v) {
   return v != null && Number.isFinite(Number(v)) ? `₩${fmt.format(Math.round(Number(v)))}` : "-";
 }
 function peText(v) {
-  return v != null && Number.isFinite(Number(v)) ? Number(v).toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "-";
+  return v != null && Number.isFinite(Number(v)) ? fixedDigits(Number(v), compactDigits(v, 1)) : "-";
 }
 // 2026-11-21 추가 지표: 유동비율·PEG(배, 소수 둘째 자리 — PEG는 0.18처럼 1 아래가 흔하다), ETF 운용보수(%) — 자릿수 고정.
 function ratioText(v) {
@@ -381,7 +386,7 @@ function trendReturnText(value) {
 function trendDeviationText(value) {
   if (value == null || value === "") return "-";
   const n = Number(value);
-  return Number.isFinite(n) ? `±${n.toFixed(1)}%` : "-";
+  return Number.isFinite(n) ? `±${fixedDigits(n, compactDigits(n, 1))}%` : "-";
 }
 // kind("trend"·"trend10")를 주면 RSI·BB처럼 바탕 틴트 칸으로 그린다(2026-12-03 사용자 지시). 차트 지표 패널은 kind 없이 숫자만.
 function trendStrengthText(value, kind = "") {
@@ -446,6 +451,8 @@ function marketCapText(v, currency) {
   const n = optionalNumber(v);
   if (n === null) return "-";
   if (currency === "KRW") {
+    // 음수(순현금·잉여현금흐름 적자)도 조·억으로 줄인다 — 예전엔 양수만 줄여 '-1,283,050.91억'이 칸을 넘쳤다(2026-12-05)
+    if (n < 0) return `-${marketCapText(-n, currency)}`;
     const jo = n / 1_0000_0000_0000;
     // 조 단위는 소수 1자리 반올림·콤마 없이 짧게 — "1,312조 7,978억" → "1312.8조"
     if (jo >= 1) {
@@ -470,6 +477,7 @@ function marketCapText(v, currency) {
     HKD: "HK$",
     TWD: "NT$",
   }[currency] || "";
+  if (n < 0) return `-${marketCapText(-n, currency)}`;   // 부호는 통화 기호 앞(¥-527B → -¥527B)
   const abs = Math.abs(n);
   if (abs >= 1_000_000_000_000) return `${prefix}${fmt2.format(n / 1_000_000_000_000)}T`;
   if (abs >= 1_000_000_000) return `${prefix}${fmt2.format(n / 1_000_000_000)}B`;
