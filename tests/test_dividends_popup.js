@@ -27,10 +27,14 @@ assert.match(css, /#dividendTableWrap \.dividend-list :is\(th, td:not\(\[colspan
 
 // 모바일 고정 영역(2026-11-26): 지급일자·종목만 고정, 계좌는 흘려보낸다. 종목 칸도 좁힌다.
 assert.match(h.readStatic('app-holdings.js'), /\["#dividendTableWrap table", narrow \? \[0, 2\] : \[0, 1, 2\]\]/);
-assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(3\) \{\s*width: 96px;/.test(block.text)));
-// 계좌 칸은 가장 긴 계좌명에 맞춘 폭 — 넓히면 종목명과 벌어진다(2026-11-26 사용자 지적)
-assert.match(h.withoutMediaBlocks(css, '(max-width: 980px)'), /\.dividend-list td:nth-child\(2\) \{\s*text-align: left;\s*width: 104px;/);
-assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(2\) \{\s*width: 92px;/.test(block.text)));
+assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(3\) \{\s*width: 116px;/.test(block.text)));
+// 계좌 칸은 이름만(2026-12-05) — 가장 긴 이름에 맞춘 폭. 넓히면 종목명과 벌어진다
+assert.match(h.withoutMediaBlocks(css, '(max-width: 980px)'), /\.dividend-list td:nth-child\(2\) \{\s*text-align: left;\s*width: 52px;/);
+assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(2\) \{\s*width: 52px;/.test(block.text)));
+assert.doesNotMatch(css, /\.dividend-account/);
+// 필터(2026-12-05): 팝업 머리에 이름·통화 버튼 묶음
+assert.match(html, /id="dividendsPopupClose"/);
+assert.match(html, /id="dividendFilters"[\s\S]*?id="dividendOwnerSegments"[\s\S]*?id="dividendCurrencySegments"/);
 
 // 항목 줄무늬: 같은 회차(대상별 줄)는 같은 바탕, 다음 회차는 번갈아, 달이 바뀌면 처음부터
 {
@@ -81,12 +85,27 @@ ctx.scheduleTableViewportRows = () => {};
   assert.match(el('dividendRows').innerHTML, /data-chart-ticker="QLD"/);
   assert.equal(el('dividendsCount').textContent, '1건');
   assert.equal(el('rowCountValue').textContent, '37');
-  // 계좌 칸: 이름 + 계좌명(account_id로 찾는다), 배당율은 종목 다음 칸
+  // 계좌 칸: 이름만(계좌명은 title 설명으로만), 종목 앞 로고, 배당율은 종목 다음 칸의 둥근 칩
   const dataRow = el('dividendRows').innerHTML.split('<tr').find(tr => tr.includes('data-chart-ticker="QLD"'));
   const cells = dataRow.match(/<td[\s\S]*?<\/td>/g);
-  assert.match(cells[1], /dividend-owner">Ray<[\s\S]*dividend-account">연금저축</);
-  assert.match(cells[3], /class="dividend-yield"/);
-  assert.match(cells[1], /dividend-owner">Ray<\/span><span class="dividend-account">연금저축/, '계좌는 한 줄');
+  assert.match(cells[1], /title="Ray · 연금저축"><span class="dividend-owner">Ray<\/span><\/td>/);
+  assert.match(cells[2], /class="asset-icon[^"]*"[\s\S]*data-chart-ticker="QLD"/);
+  assert.match(cells[3], /class="dividend-yield"><span class="change-cell pct-chip up dividend-yield-chip">0.50%<\/span>/);
+  // 이름·통화 필터: 버튼 묶음을 그리고, 고르면 그 행만 남긴다. 하나뿐인 묶음은 숨긴다
+  assert.match(el('dividendOwnerSegments').innerHTML, /data-dividend-owner="all"[\s\S]*data-dividend-owner="Ray"/);
+  assert.ok(el('dividendOwnerFilter').classList.contains('hidden'), '이름이 하나면 숨김');
+  {
+    const rr = (target, currency) => ({ticker: target + currency, name: target, pay_date: '2026-12-30', currency, target});
+    const rows = [rr('Ray', 'USD'), rr('Ray', 'KRW'), rr('Claire', 'USD')];
+    h.evaluate(ctx, "dividendFilter = {owner: 'Claire', currency: 'all'}");
+    assert.deepEqual(ctx.renderDividendFilters(rows).map(r => r.ticker), ['ClaireUSD']);
+    h.evaluate(ctx, "dividendFilter = {owner: 'all', currency: 'KRW'}");
+    assert.deepEqual(ctx.renderDividendFilters(rows).map(r => r.ticker), ['RayKRW']);
+    assert.match(el('dividendCurrencySegments').innerHTML, /data-dividend-currency="KRW"[\s\S]*data-dividend-currency="USD"/, '원화가 먼저');
+    h.evaluate(ctx, "dividendFilter = {owner: 'Henry', currency: 'all'}");   // 사라진 값은 전체로
+    assert.equal(ctx.renderDividendFilters(rows).length, 3);
+    assert.equal(h.evaluate(ctx, 'dividendFilter.owner'), 'all');
+  }
   // 다시 열면 다시 받는다(거래를 고친 뒤 바로 반영)
   ctx.closeDividendsPopup();
   assert.ok(!modal.open);

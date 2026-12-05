@@ -20,6 +20,8 @@ let dividendLoadKey = "";
 let dividendInFlight = null;
 // 배당 월 접힘 — 사용자가 직접 펼치거나 접은 달만 기억한다(키 → 접힘 여부). 나머지는 dividendMonthCollapsed의 기본 규칙.
 let dividendMonthOverrides = new Map();
+// 배당 팝업 필터(2026-12-05): 이름(배당 대상)·통화. 팝업을 닫아도 이 화면에서는 유지한다.
+let dividendFilter = { owner: "all", currency: "all" };
 let chartTicker = null;
 let chartLoadInFlight = null;
 let chartPayload = null;
@@ -373,6 +375,14 @@ document.getElementById("chartTradeOpen").addEventListener("click", () => {
 document.getElementById("transactionsPopupClose").addEventListener("click", closeTransactionsPopup);
 document.getElementById("dividendsPopupOpen").addEventListener("click", openDividendsPopup);
 document.getElementById("dividendsPopupClose").addEventListener("click", closeDividendsPopup);
+document.getElementById("dividendFilters").addEventListener("click", event => {
+  const button = event.target.closest?.(".seg-btn");
+  if (!button) return;
+  if (button.dataset.dividendOwner != null) dividendFilter.owner = button.dataset.dividendOwner;
+  else if (button.dataset.dividendCurrency != null) dividendFilter.currency = button.dataset.dividendCurrency;
+  else return;
+  renderDividendTable();
+});
 document.getElementById("dividendsModal").addEventListener("click", event => {
   if (event.target === event.currentTarget) closeDividendsPopup();
 });

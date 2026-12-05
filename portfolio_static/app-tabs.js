@@ -175,18 +175,25 @@ function renderDividendTable() {
     loadDividendsForSelection();
     return;
   }
-  const rows = applyTagFilter([...(dividendData.rows || [])]);
+  const tagRows = applyTagFilter([...(dividendData.rows || [])]);
+  const rows = renderDividendFilters(tagRows);
   const count = document.getElementById("dividendsCount");
   if (count) count.textContent = `${rows.length}건`;
-  const empty = `<tr><td colspan="15" class="flat">${tagFilterSelection.size && dividendData.rows?.length ? "선택한 태그 종목의 예정 배당 없음" : "예정 배당 없음"}</td></tr>`;
+  const empty = `<tr><td colspan="15" class="flat">${tagRows.length && !rows.length ? "고른 이름·통화의 배당 없음" : tagFilterSelection.size && dividendData.rows?.length ? "선택한 태그 종목의 예정 배당 없음" : "예정 배당 없음"}</td></tr>`;
   const dateCell = (value, estimated) => `<span class="${estimated ? "estimated-date" : "confirmed-date"}">${dividendDateText(value)}</span>`;
-  // 계좌 칸(2026-11-26 사용자 지시): 예전 이니셜 동그라미 대신 이름·계좌명을 한 줄로
+  // 계좌 칸은 이름만(2026-12-05 사용자 지시 — 계좌명 삭제). 계좌명은 칸에 올리면 보이는 설명으로만 남긴다.
   const accountNames = new Map((typeof flattenAccounts === "function" && data?.members ? flattenAccounts() : [])
     .map(account => [String(account.id), account.name]));
   const targetCell = row => {
-    const owner = row.target || row.member || "-";
+    const owner = dividendOwnerOf(row);
     const account = accountNames.get(String(row.account_id ?? "")) || "";
-    return `<td class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span>${account ? `<span class="dividend-account">${esc(account)}</span>` : ""}</td>`;
+    return `<td class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span></td>`;
+  };
+  // 종목 칸 앞 로고(2026-12-05): 계좌·관심목록과 같은 로고(logoMarkup), 로고 정보는 시세 목록(data.tickers)에서
+  const nameCell = row => {
+    const name = row.name || row.ticker || "-";
+    const meta = typeof findTickerMeta === "function" ? findTickerMeta(row.ticker) : null;
+    return `<td class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span></td>`;
   };
   const taxRateText = value => {
     const rate = Number(value);
@@ -294,8 +301,8 @@ function renderDividendTable() {
     <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"}${band(itemIndex)}">
       <td>${dateCell(item.row.pay_date, item.row.pay_date_estimated)}</td>
       ${targetCell(item.row)}
-      <td class="dividend-name" title="${esc(item.row.name || item.row.ticker || "-")}"><a class="ticker-link" href="${esc(chartHref(item.row.ticker))}" data-chart-ticker="${esc(item.row.ticker)}">${esc(item.row.name || item.row.ticker || "-")}</a></td>
-      <td class="dividend-yield">${dividendYieldText(item.row.dividend_yield)}</td>
+      ${nameCell(item.row)}
+      <td class="dividend-yield">${dividendYieldChip(item.row.dividend_yield)}</td>
       <td>${dividendAmountCell(item.row)}</td>
       <td>${dividendQtyCell(item.row)}</td>
       <td>${dividendMoneyText(item.row.gross, item.row.currency)}</td>
@@ -322,6 +329,43 @@ function renderDividendTable() {
   // 티커 링크·배당이력 버튼 클릭은 app.js의 문서 위임이 처리 (개별 바인딩 금지)
   updateSortHeaders();   // 팝업 표 머리글을 눌러 정렬하면 renderTable을 거치지 않는다
   schedulePcFrozenColumns();
+}
+
+function dividendOwnerOf(row) {
+  return row?.target || row?.member || "-";
+}
+// 배당율 칩(2026-12-05 사용자 지시): 등락 칸과 같은 둥근 칩. 배당율은 늘 양수라 상승색 칩을 쓴다.
+function dividendYieldChip(value) {
+  const text = dividendYieldText(value);
+  return text === "-" ? text : `<span class="change-cell pct-chip up dividend-yield-chip">${text}</span>`;
+}
+// 배당 팝업 필터(2026-12-05 사용자 지시): 이름·통화 버튼 묶음을 그리고 거른 행을 돌려준다.
+// 선택지는 태그 필터를 거친 행에서 만든다. 고른 값이 사라지면 '전체'로 되돌린다. 하나뿐인 묶음은 숨긴다.
+function renderDividendFilters(rows) {
+  const memberOrder = (data?.members || []).map(member => member.name);
+  const ownerRank = owner => (memberOrder.indexOf(owner) + 1) || memberOrder.length + 1;
+  const owners = [...new Set(rows.map(dividendOwnerOf))]
+    .sort((a, b) => ownerRank(a) - ownerRank(b) || a.localeCompare(b, "ko-KR"));
+  const currencyRank = code => ({ KRW: 0, USD: 1 })[code] ?? 2;
+  const currencies = [...new Set(rows.map(row => row.currency).filter(Boolean))]
+    .sort((a, b) => currencyRank(a) - currencyRank(b) || a.localeCompare(b));
+  if (!owners.includes(dividendFilter.owner)) dividendFilter.owner = "all";
+  if (!currencies.includes(dividendFilter.currency)) dividendFilter.currency = "all";
+  const segments = (id, values, selected, attr) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = ["all", ...values].map(value => {
+      const active = value === selected;
+      return `<button class="seg-btn${active ? " active" : ""}" type="button" data-${attr}="${esc(value)}" aria-pressed="${active}">${value === "all" ? "전체" : esc(value)}</button>`;
+    }).join("");
+  };
+  segments("dividendOwnerSegments", owners, dividendFilter.owner, "dividend-owner");
+  segments("dividendCurrencySegments", currencies, dividendFilter.currency, "dividend-currency");
+  document.getElementById("dividendOwnerFilter")?.classList.toggle("hidden", owners.length < 2);
+  document.getElementById("dividendCurrencyFilter")?.classList.toggle("hidden", currencies.length < 2);
+  return rows.filter(row =>
+    (dividendFilter.owner === "all" || dividendOwnerOf(row) === dividendFilter.owner)
+    && (dividendFilter.currency === "all" || row.currency === dividendFilter.currency));
 }
 
 // ── 배당 팝업(2026-11-26 사용자 지시): 예전 '세부내역/배당' 탭을 없애고 거래내역 옆 '배당' 버튼으로 연다 ──

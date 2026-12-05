@@ -1002,6 +1002,11 @@
           <strong id="dividendsTitle">배당</strong>
           <span id="dividendsCount"></span>
         </div>
+        <!-- 필터(2026-12-05 사용자 지시): 이름·통화. 고를 것이 하나뿐인 묶음은 숨긴다 -->
+        <div class="dividend-filters" id="dividendFilters">
+          <span class="dividend-filter" id="dividendOwnerFilter"><span class="dividend-filter-label">이름</span><span class="segmented" id="dividendOwnerSegments" role="group" aria-label="이름 필터"></span></span>
+          <span class="dividend-filter" id="dividendCurrencyFilter"><span class="dividend-filter-label">통화</span><span class="segmented" id="dividendCurrencySegments" role="group" aria-label="통화 필터"></span></span>
+        </div>
         <button class="ghost-btn" id="dividendsPopupClose" type="button" aria-label="닫기">닫기</button>
       </div>
           <div class="table-wrap" id="dividendTableWrap">

@@ -1811,20 +1811,22 @@ th:first-child, td:first-child { text-align: left; }
   text-align: center;
   width: 72px;
 }
-/* 계좌 칸은 가장 긴 'Claire 한국개별주'(PC 92px·모바일 81px)에 여백만 더한 폭 — 넓히면 종목명과 벌어진다(2026-11-26) */
+/* 계좌 칸은 이름만(2026-12-05) — 가장 긴 'Claire'(35px)에 여백만 더한 폭. 넓히면 종목명과 벌어진다 */
 .dividend-list th:nth-child(2),
 .dividend-list td:nth-child(2) {
   text-align: left;
-  width: 104px;
+  width: 52px;
 }
+/* 종목 칸 = 로고(20px+간격 6px) + 종목명 — 로고를 넣으며 그만큼 넓혔다(2026-12-05) */
 .dividend-list th:nth-child(3),
 .dividend-list td:nth-child(3) {
   text-align: left;
-  width: 172px;
+  width: 198px;
 }
+/* 배당율 칩(2026-12-05): 가장 넓은 '14.00%' 칩 52px + 좌우 여백 */
 .dividend-list th:nth-child(4),
 .dividend-list td:nth-child(4) {
-  width: 56px;
+  width: 68px;
 }
 .dividend-list th:nth-child(5),
 .dividend-list td:nth-child(5) {
@@ -1885,20 +1887,34 @@ th:first-child, td:first-child { text-align: left; }
   padding-left: 5px;
 }
 
-/* 계좌 칸: 이름·계좌명 한 줄(2026-11-26 사용자 지시 — 두 줄 금지) */
+/* 계좌 칸: 이름만(2026-12-05 사용자 지시 — 계좌명은 칸 설명(title)으로만) */
 .dividend-target {
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .dividend-owner { color: var(--ink); font-weight: 600; }
-.dividend-account { margin-left: 4px; color: var(--muted); }
 .dividend-name {
   max-width: 0;
   overflow: hidden;
 }
+/* 종목 칸 = 로고 + 종목명(2026-12-05). 이름이 길면 로고는 두고 이름만 말줄임 */
+.dividend-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#dividendTableWrap tbody .asset-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  font-size: 8px;
+}
 .dividend-name .ticker-link {
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6040,12 +6056,12 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   }
   .dividend-list th:nth-child(3),
   .dividend-list td:nth-child(3) {
-    width: 96px;
-    max-width: 96px;
+    width: 116px;
+    max-width: 116px;
   }
   .dividend-list th:nth-child(2),
   .dividend-list td:nth-child(2) {
-    width: 92px;
+    width: 52px;
   }
   /* 고정 영역 = 지급일자 + 종목(계좌는 스크롤되며 그 밑으로 들어간다, syncPcFrozenColumns) */
   .dividend-list th:nth-child(1),
@@ -7138,8 +7154,18 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 #dividendTableWrap #dividendRows > tr:hover > td.net-krw { background: color-mix(in srgb, var(--brand) 10%, var(--surface-hover)); }
 .dividend-list th[data-key="net_krw"] { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--surface-2)); }
 #dividendsCount { font-variant-numeric: tabular-nums; }
+/* 필터(2026-12-05 사용자 지시): 제목과 닫기 사이, 이름·통화 버튼 묶음. 좁으면 줄바꿈 */
+.dividends-modal .modal-head { gap: 10px; flex-wrap: wrap; }
+.dividend-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
+.dividend-filter { display: inline-flex; align-items: center; gap: 6px; }
+.dividend-filter-label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.dividend-filter .segmented { height: 30px; }
+.dividend-filter .seg-btn { height: 24px; min-width: 38px; }
+#dividendTableWrap .dividend-yield-chip { padding: 2px 7px; }
 @media (max-width: 980px) {
   .watch-modal.dividends-modal { max-width: calc(100vw - 16px); max-height: calc(100dvh - 28px); }
+  /* 좁은 화면: 제목·닫기가 첫 줄, 필터는 그 아래 줄(닫기가 혼자 한 줄을 차지하지 않게) */
+  .dividends-modal .dividend-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 }
 #layoutWidthToggle[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
 @media (min-width: 981px) {
