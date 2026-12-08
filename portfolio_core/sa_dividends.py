@@ -38,7 +38,8 @@ MATCH_WINDOW_DAYS = 7
 _MONTHS = {m: i for i, m in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1)}
 _DATE = r"([A-Z][a-z]{2,8}\.?\s+\d{1,2}(?:,\s*\d{4})?)"
-_AMOUNT_RE = re.compile(r"\bdeclares\s+\[?\$(\d+(?:\.\d+)?)/(?:share|ADS)\b", re.I)
+# 'declares $0.52/share' · 'declares a $0.18/share'(GM·KKR·MSFT, 2026-12-08 — 관사 'a'를 못 읽어 빠졌다)
+_AMOUNT_RE = re.compile(r"\bdeclares\s+(?:an?\s*)?\$(\d+(?:\.\d+)?)/(?:share|ADS)\b", re.I)
 _TITLE_AMOUNT_RE = re.compile(r"\bdeclares\s+\$(\d+(?:\.\d+)?)(?:/(?:share|ADS))?\b", re.I)
 # 배당인상 기사(2026-10-28 사용자 지시) — 'Visa raises dividend by 16.4% to $0.78', 'raises quarterly dividend to $1.65'.
 # 본문은 배당선언 기사와 같은 'declares $0.78/share … Payable … ex-div …' 줄이라 제목 금액만 'to $X'에서 읽는다.
@@ -46,9 +47,15 @@ _RAISE_VERBS = r"(?:raises|lifts|boosts|hikes|increases|ups)"
 _TITLE_RAISE_RE = re.compile(
     r"\b" + _RAISE_VERBS + r"\s+(?:its\s+)?(?:quarterly\s+|monthly\s+|semi-?annual\s+|annual\s+)?dividend\b"
     r"[^$]*?\bto\s+\$(\d+(?:\.\d+)?)\b", re.I)
-_PAY_RE = re.compile(r"\bPayable\s+" + _DATE)
-_RECORD_RE = re.compile(r"\bof record\s+" + _DATE)
-_EX_RE = re.compile(r"\bex-div(?:idend)?(?:\s+date)?\s+" + _DATE, re.I)
+# 'Payable Dec. 17' · 'payable on December 17, 2026'(HSBC). 날짜 없는 'payable on ADSs'·요약 줄의 잘린 'payable Dec.'는
+# 날짜 꼴이 아니라 건너뛰고 다음 것을 찾는다.
+_PAY_RE = re.compile(r"\bPayable\s+(?:on\s+)?" + _DATE, re.I)
+_RECORD_RE = re.compile(r"\bof record\s+(?:on\s+)?" + _DATE)
+_EX_RE = re.compile(r"\bex-div(?:idend)?(?:\s+date)?:?\s+" + _DATE, re.I)
+# HSBC처럼 상장지마다 배당락일이 다르면 미국 ADS 날짜('November 6, 2026, for ADSs')를 쓴다
+_EX_ADS_RE = re.compile(_DATE + r",?\s+for\s+ADSs\b")
+# 본문의 마크다운 링크 '[$1.](url)[00/share …](url)'(DIS) — 글자만 남긴다
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _PUBLISHED_RE = re.compile(r"\b" + _DATE + r",\s*\d{1,2}:\d{2}\s*[AP]M\s+ET\b")
 
 
@@ -68,18 +75,27 @@ def _parse_date(text: str, ref: date) -> str | None:
     return value.isoformat()
 
 
-def parse_declaration(title: str, text: str, article_day: date) -> dict | None:
-    """배당선언 기사 본문 → {amount, pay_date, record_date, ex_date, declaration_date}. 못 읽으면 None."""
-    body = text or ""
-    amount_m = _AMOUNT_RE.search(body)
+def _plain(text: str) -> str:
+    return _MD_LINK_RE.sub(r"\1", text or "").replace("[", "").replace("]", "")
+
+
+def parse_declaration(title: str, text: str, article_day: date, published: str = "") -> dict | None:
+    """배당선언 기사 본문 → {amount, pay_date, record_date, ex_date, declaration_date}. 못 읽으면 None.
+
+    `published`: 본문 밖의 발행 시각('Oct 15, 2026, 2:43 PM ET' — Grok 결과 JSON). 본문에 없을 때 선언일로 쓴다."""
+    body = _plain(text)
     title_m = _TITLE_AMOUNT_RE.search(title or "") or _TITLE_RAISE_RE.search(title or "")
-    pay_m, ex_m = _PAY_RE.search(body), _EX_RE.search(body)
+    amount_m = _AMOUNT_RE.search(body)
+    if not amount_m and title_m and _HANGUL_RE.search(body):
+        return _parse_korean(float(title_m.group(1)), body, article_day, published)
+    pay_m, ex_m = _PAY_RE.search(body), _EX_ADS_RE.search(body) or _EX_RE.search(body)
     if not (amount_m and title_m and pay_m and ex_m):
         return None
     amount = float(amount_m.group(1))
     if abs(amount - float(title_m.group(1))) > 1e-9 or amount <= 0:
         return None
-    published_m = _PUBLISHED_RE.search(body)
+    # 발행 시각은 링크를 걷기 전 글에서 찾는다(걷으면 'ET[Cisco…'가 'ETCisco'로 붙어 못 읽는다, sa 11711)
+    published_m = _PUBLISHED_RE.search(text or "") or _PUBLISHED_RE.search(published or "")
     declared = _parse_date(published_m.group(1), article_day) if published_m else None
     ref = date.fromisoformat(declared) if declared else article_day
     record_m = _RECORD_RE.search(body)
@@ -88,6 +104,53 @@ def parse_declaration(title: str, text: str, article_day: date) -> dict | None:
         "pay_date": _parse_date(pay_m.group(1), ref),
         "ex_date": _parse_date(ex_m.group(1), ref),
         "record_date": _parse_date(record_m.group(1), ref) if record_m else None,
+        "declaration_date": declared or article_day.isoformat(),
+    }
+    if not (event["pay_date"] and event["ex_date"]) or event["pay_date"] < event["ex_date"]:
+        return None
+    return event
+
+
+# ── Grok 봇 한국어 본문(2026-12-08) ──
+# Grok 봇은 SA 기사를 한국어로 옮겨 넘겼다: '주당 0.53달러의 분기 배당 … 지급일은 12월 15일, 기준일은 12월 1일,
+# 배당락일도 12월 1일이다' · '기준일과 배당락일은 모두 12월 1일'. 영어 본문 규칙을 못 읽어 6건이 모두 빠졌다.
+# 금액은 제목 금액이 본문에 그대로 있는지만 본다(인상 기사는 본문에 직전 금액도 함께 나온다).
+_HANGUL_RE = re.compile(r"[가-힣]")
+_KO_DATE = r"[^0-9。.\n]{0,40}?(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일"
+_KO_PAY_RE = re.compile(r"지급일" + _KO_DATE)
+_KO_EX_RE = re.compile(r"배당락일" + _KO_DATE)
+_KO_RECORD_RE = re.compile(r"기준일" + _KO_DATE)
+
+
+def _ko_date(m: re.Match | None, ref: date) -> str | None:
+    if not m:
+        return None
+    year = int(m.group(1)) if m.group(1) else ref.year
+    try:
+        value = date(year, int(m.group(2)), int(m.group(3)))
+        if not m.group(1) and (value - ref).days < -60:
+            value = date(year + 1, value.month, value.day)
+    except ValueError:
+        return None
+    return value.isoformat()
+
+
+def _parse_korean(amount: float, body: str, article_day: date, published: str) -> dict | None:
+    if amount <= 0:
+        return None
+    num = f"{amount:.2f}".rstrip("0").rstrip(".")
+    variants = {num, f"{amount:.2f}", f"{amount:.3f}".rstrip("0")}
+    if not any(re.search(r"(?:\$\s*" + re.escape(v) + r"(?!\d)|(?<![\d.])" + re.escape(v) + r"\s*달러)", body)
+               for v in variants):
+        return None
+    published_m = _PUBLISHED_RE.search(published or "")
+    declared = _parse_date(published_m.group(1), article_day) if published_m else None
+    ref = date.fromisoformat(declared) if declared else article_day
+    event = {
+        "amount": amount,
+        "pay_date": _ko_date(_KO_PAY_RE.search(body), ref),
+        "ex_date": _ko_date(_KO_EX_RE.search(body), ref),
+        "record_date": _ko_date(_KO_RECORD_RE.search(body), ref),
         "declaration_date": declared or article_day.isoformat(),
     }
     if not (event["pay_date"] and event["ex_date"]) or event["pay_date"] < event["ex_date"]:
@@ -106,8 +169,10 @@ def _sa_rows(days: int) -> list[sqlite3.Row]:
     conn = sqlite3.connect(f"file:{SA_DB_PATH}?mode=ro", uri=True, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(articles)")}
+        grok = "grok_result_json" if "grok_result_json" in cols else "NULL AS grok_result_json"
         return conn.execute(
-            "SELECT id, ticker, original_title, email_time_et, source_text FROM articles "
+            "SELECT id, ticker, original_title, email_time_et, source_text, " + grok + " FROM articles "
             "WHERE (original_title LIKE '%declares%dividend%' OR " + _RAISE_SQL + ") AND email_time_et >= ? "
             "AND COALESCE(source_text, '') != '' ORDER BY id",
             (since,),
@@ -206,10 +271,19 @@ def import_recent(days: int = 7, dry_run: bool = False) -> dict:
             row["original_title"],
             row["source_text"],
             _article_day_et(str(row["email_time_et"])),
+            _grok_published(row["grok_result_json"]),
         ),
         label_row=lambda ticker, event, row: f"{ticker} {event['ex_date']} ${event['amount']} (sa #{row['id']})",
         dry_run=dry_run,
     )
+
+
+def _grok_published(raw) -> str:
+    """Grok 결과 JSON의 발행 시각('Oct 15, 2026, 2:43 PM ET'). 없거나 깨졌으면 빈 문자열."""
+    try:
+        return str((json.loads(raw) or {}).get("published") or "") if raw else ""
+    except (TypeError, ValueError, AttributeError):
+        return ""
 
 
 def drop_superseded(conn, ticker: str, ex_dates: list[str]) -> int:

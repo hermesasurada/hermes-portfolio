@@ -65,6 +65,52 @@ class RaiseTitleTests(unittest.TestCase):
                                                          "Lockheed Martin raises its dividend 4.3% to $3.60.", date(2026, 10, 11)))
 
 
+class BodyFormTests(unittest.TestCase):
+    """2026-12-08: 영문 본문 변형(관사 'a'·HSBC 날짜 꼴)과 Grok 봇 한국어 본문."""
+
+    def test_article_a_before_linked_amount(self):
+        body = ("Oct 20, 2026, 6:33 AM ET[General Motors Company (GM) Stock](x)\n"
+                "*   General Motors ([GM](x)) declares a[$0.18/share quarterly dividend](x), in line with previous.\n"
+                "*   Payable Dec. 17; for shareholders of record Dec. 4; ex-div Dec. 4.\n")
+        ev = sa_dividends.parse_declaration("GM: General Motors declares $0.18 dividend", body, date(2026, 10, 20))
+        self.assertEqual((ev["amount"], ev["ex_date"], ev["pay_date"], ev["declaration_date"]),
+                         (0.18, "2026-12-04", "2026-12-17", "2026-10-20"))
+
+    def test_hsbc_long_dates_prefer_ads_ex_date(self):
+        body = ("Oct 27, 2026, 1:28 AM ET\n*   HSBC declares $0.50/ADS third interim dividend.\n"
+                "*   The dividend will be payable on ADSs, each of which represents five ordinary shares.\n"
+                "*   The dividend is payable on December 17, 2026, to shareholders of record on November 6, 2026 "
+                "(ex-dividend date: November 5, 2026, for ordinary shares in London; November 6, 2026, for ADSs in New York).\n")
+        ev = sa_dividends.parse_declaration("HSBC Holdings declares $0.50/ADS third interim dividend", body, date(2026, 10, 27))
+        self.assertEqual((ev["pay_date"], ev["ex_date"], ev["record_date"]), ("2026-12-17", "2026-11-06", "2026-11-06"))
+
+    def test_grok_korean_body(self):
+        body = ("Coca-Cola declares $0.53 dividend\n\n코카콜라(KO)가 주당 0.53달러의 분기 배당을 선언했다.\n\n"
+                "지급일은 12월 15일, 기준일은 12월 1일, 배당락일도 12월 1일이다.")
+        ev = sa_dividends.parse_declaration("KO: Coca-Cola declares $0.53 dividend", body, date(2026, 10, 15),
+                                            "Oct 15, 2026, 2:43 PM ET")
+        self.assertEqual(ev, {"amount": 0.53, "pay_date": "2026-12-15", "ex_date": "2026-12-01",
+                              "record_date": "2026-12-01", "declaration_date": "2026-10-15"})
+
+    def test_grok_korean_raise_and_shared_date(self):
+        body = ("마스터카드(MA)가 분기 배당 주당 1.00달러를 선언했다. 직전 배당 0.87달러에서 14.9% 인상이다. "
+                "지급일은 2월 9일, 기준일과 배당락일은 1월 8일이다.")
+        ev = sa_dividends.parse_declaration("Mastercard raises quarterly dividend by 14.9% to $1.00", body, date(2026, 12, 1))
+        self.assertEqual((ev["amount"], ev["pay_date"], ev["ex_date"], ev["record_date"]),
+                         (1.0, "2027-02-09", "2027-01-08", "2027-01-08"))
+
+    def test_grok_korean_rejects_amount_mismatch_or_missing_ex(self):
+        body = "주당 0.50달러의 분기 배당. 지급일은 12월 15일, 배당락일은 12월 1일이다."
+        self.assertIsNone(sa_dividends.parse_declaration("X declares $0.53 dividend", body, date(2026, 10, 15)))
+        no_ex = "주당 0.53달러의 분기 배당. 지급일은 12월 15일, 기준일은 12월 1일이다."
+        self.assertIsNone(sa_dividends.parse_declaration("X declares $0.53 dividend", no_ex, date(2026, 10, 15)))
+
+    def test_grok_published_reads_result_json(self):
+        self.assertEqual(sa_dividends._grok_published('{"published": "Oct 15, 2026, 2:43 PM ET"}'), "Oct 15, 2026, 2:43 PM ET")
+        self.assertEqual(sa_dividends._grok_published("not json"), "")
+        self.assertEqual(sa_dividends._grok_published(None), "")
+
+
 class ArticleDayTests(unittest.TestCase):
     def test_kst_receipt_time_maps_to_us_eastern_date(self):
         self.assertEqual(sa_dividends._article_day_et("2026-10-28 02:40 KST"), date(2026, 10, 27))
