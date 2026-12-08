@@ -10,6 +10,8 @@ SA에 02~04시에 들어왔는데 07:17 수집의 Polygon에는 아직 없었다
   틀리게 적은 경우(WST: SA 11-09, Polygon 11-10)에도 키(종목, 배당락일)가 갈라진 사본이 남지 않게.
 - 미국 달러 배당만(본문의 `$…/share`·`$…/ADS`, 수집 종목의 통화가 USD). 유로·대만달러 배당과 한국 종목은 뺀다.
 - 금액·지급일·배당락일 중 하나라도 못 읽으면 넣지 않는다. 제목 금액과 본문 금액이 다르면 넣지 않는다.
+  예외(2026-12-09 사용자 승인): 한국어 본문에 배당락일이 없고 기준일만 있으면 배당락일 = 기준일(미국 T+1 결제,
+  2024-05-28부터 정기 배당은 같은 날). 제목에 금액이 없는 인상 기사('boosts dividend')는 본문 'A에서 B로'의 B.
 - SA DB는 읽기 전용으로만 연다. sa 서비스 쪽은 고치지 않는다.
 
   python3 -m portfolio_core.sa_dividends [--days 7] [--dry-run]
@@ -88,6 +90,9 @@ def parse_declaration(title: str, text: str, article_day: date, published: str =
     amount_m = _AMOUNT_RE.search(body)
     if not amount_m and title_m and _HANGUL_RE.search(body):
         return _parse_korean(float(title_m.group(1)), body, article_day, published)
+    if not amount_m and not title_m and _TITLE_RAISE_ONLY_RE.search(title or "") and _HANGUL_RE.search(body):
+        raised = _ko_raised_amount(body)
+        return _parse_korean(raised, body, article_day, published) if raised else None
     pay_m, ex_m = _PAY_RE.search(body), _EX_ADS_RE.search(body) or _EX_RE.search(body)
     if not (amount_m and title_m and pay_m and ex_m):
         return None
@@ -122,6 +127,40 @@ _KO_EX_RE = re.compile(r"배당락일" + _KO_DATE)
 _KO_RECORD_RE = re.compile(r"기준일" + _KO_DATE)
 
 
+# 제목에 금액이 없는 인상 기사(LLY 'authorizes $30B stock buyback program; boosts dividend', 2026-12-09) —
+# 새 금액은 본문의 '분기 배당금을 주당 $1.73에서 $1.99로'에만 있다. 배당을 말하는 문장 안의 'A에서 B로'가 하나일 때만 쓴다.
+_TITLE_RAISE_ONLY_RE = re.compile(r"\b" + _RAISE_VERBS + r"\s+(?:its\s+)?(?:quarterly\s+|monthly\s+)?dividend\b", re.I)
+_KO_MONEY = r"(?:\$\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*달러)"
+_KO_FROM_TO_RE = re.compile(_KO_MONEY + r"\s*에서\s*" + _KO_MONEY + r"\s*로")
+# 'Y년 M월 D일에 M월 D일 장 마감 시점의 주주들에게 지급된다' — 지급일·기준일을 '지급일'·'기준일' 낱말 없이 문장으로 쓴 꼴
+_KO_ANY_DATE_RE = re.compile(r"(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일")
+_KO_HOLDER_RE = re.compile(r"(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일\s*(?:장\s*마감\s*)?(?:시점|기준|현재)?\s*(?:의\s*)?(?:명부\s*상의?\s*)?주주")
+
+
+def _ko_raised_amount(body: str) -> float | None:
+    found = set()
+    for sentence in re.split(r"(?<=[.。])\s+|\n+", body):
+        if "배당" not in sentence:
+            continue
+        for m in _KO_FROM_TO_RE.finditer(sentence):
+            found.add(float(m.group(3) or m.group(4)))
+    return found.pop() if len(found) == 1 else None
+
+
+def _ko_sentence_dates(body: str, ref: date) -> tuple[str | None, str | None]:
+    """'…에 … 주주들에게 지급' 문장 → (지급일, 기준일). 그 문장에 날짜가 정확히 둘(주주 앞 날짜 + 나머지)일 때만."""
+    for sentence in re.split(r"(?<=[.。])\s+|\n+", body):
+        if "지급" not in sentence or "주주" not in sentence:
+            continue
+        holder = _KO_HOLDER_RE.search(sentence)
+        dates = list(_KO_ANY_DATE_RE.finditer(sentence))
+        if not holder or len(dates) != 2:
+            continue
+        pay = next(m for m in dates if m.start() != holder.start())
+        return _ko_date(pay, ref), _ko_date(holder, ref)
+    return None, None
+
+
 def _ko_date(m: re.Match | None, ref: date) -> str | None:
     if not m:
         return None
@@ -153,6 +192,10 @@ def _parse_korean(amount: float, body: str, article_day: date, published: str) -
         "record_date": _ko_date(_KO_RECORD_RE.search(body), ref),
         "declaration_date": declared or article_day.isoformat(),
     }
+    if not event["pay_date"] and not event["record_date"]:
+        event["pay_date"], event["record_date"] = _ko_sentence_dates(body, ref)
+    if not event["ex_date"] and event["record_date"]:
+        event["ex_date"] = event["record_date"]        # 미국 T+1: 정기 배당의 배당락일 = 기준일(2026-12-09 사용자 승인)
     if not (event["pay_date"] and event["ex_date"]) or event["pay_date"] < event["ex_date"]:
         return None
     return event

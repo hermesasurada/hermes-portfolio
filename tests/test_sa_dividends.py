@@ -102,8 +102,32 @@ class BodyFormTests(unittest.TestCase):
     def test_grok_korean_rejects_amount_mismatch_or_missing_ex(self):
         body = "주당 0.50달러의 분기 배당. 지급일은 12월 15일, 배당락일은 12월 1일이다."
         self.assertIsNone(sa_dividends.parse_declaration("X declares $0.53 dividend", body, date(2026, 10, 15)))
-        no_ex = "주당 0.53달러의 분기 배당. 지급일은 12월 15일, 기준일은 12월 1일이다."
-        self.assertIsNone(sa_dividends.parse_declaration("X declares $0.53 dividend", no_ex, date(2026, 10, 15)))
+        no_dates = "주당 0.53달러의 분기 배당. 지급일은 12월 15일이다."
+        self.assertIsNone(sa_dividends.parse_declaration("X declares $0.53 dividend", no_dates, date(2026, 10, 15)))
+
+    def test_grok_korean_record_only_means_ex_equals_record(self):
+        """미국 T+1 — 배당락일이 없고 기준일만 있으면 배당락일 = 기준일(2026-12-09 사용자 승인)."""
+        body = "주당 0.53달러의 분기 배당. 지급일은 12월 15일, 기준일은 12월 1일이다."
+        ev = sa_dividends.parse_declaration("X declares $0.53 dividend", body, date(2026, 10, 15))
+        self.assertEqual((ev["pay_date"], ev["ex_date"], ev["record_date"]), ("2026-12-15", "2026-12-01", "2026-12-01"))
+
+    def test_raise_title_without_amount_reads_from_to_in_body(self):
+        """LLY #13347(2026-12-09): 제목 'boosts dividend'에 금액이 없고, 날짜는 문장으로만 있다."""
+        body = ("Eli Lilly authorizes $30B stock buyback program; boosts dividend\n\n"
+                "일라이 릴리(LLY)는 월요일, 이사회가 새로운 300억 달러 규모의 자사주 매입 프로그램을 승인했다고 밝혔다.\n\n"
+                "이 매입 계획은 2024년 12월에 승인된 150억 달러 규모 재매입 계획에 추가되는 것이다.\n\n"
+                "이 제약사는 분기 배당금을 주당 $1.73에서 $1.99로 15% 인상한다고도 밝혔다. 2027년 1분기부터 적용되며, "
+                "2027년 3월 10일에 2월 12일 장 마감 시점의 주주들에게 지급된다.")
+        ev = sa_dividends.parse_declaration("Eli Lilly authorizes $30B stock buyback program; boosts dividend", body,
+                                            date(2026, 12, 7), "Dec 7, 2026, 5:03 PM ET")
+        self.assertEqual(ev, {"amount": 1.99, "pay_date": "2027-03-10", "ex_date": "2027-02-12",
+                              "record_date": "2027-02-12", "declaration_date": "2026-12-07"})
+
+    def test_raise_title_without_amount_needs_one_from_to_in_a_dividend_sentence(self):
+        two = "배당을 $1.73에서 $1.99로, 특별 배당을 $0.50에서 $0.60로 올린다. 3월 10일에 2월 12일 장 마감 시점의 주주들에게 지급된다."
+        self.assertIsNone(sa_dividends.parse_declaration("X boosts dividend", two, date(2026, 12, 7)))
+        buyback = "자사주 매입 한도를 $10에서 $30로 늘린다. 배당도 올린다. 3월 10일에 2월 12일 장 마감 시점의 주주들에게 지급된다."
+        self.assertIsNone(sa_dividends.parse_declaration("X boosts dividend", buyback, date(2026, 12, 7)))
 
     def test_grok_published_reads_result_json(self):
         self.assertEqual(sa_dividends._grok_published('{"published": "Oct 15, 2026, 2:43 PM ET"}'), "Oct 15, 2026, 2:43 PM ET")
