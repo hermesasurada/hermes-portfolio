@@ -93,8 +93,8 @@ function renderChartRangeButtons() {
       ${(!isCompare && !performanceChartOpen) ? `
         <span class="chart-marker-toggles" role="group" aria-label="거래 마커 표시">
           <span class="chart-control-label">거래</span>
-          <button class="chart-range-btn marker-toggle buy ${chartShowBuys ? "active" : ""}" type="button" data-marker-toggle="buy" aria-label="매수 마커" title="${chartInterval === "day" ? "매수 마커" : "일 단위에서만 표시"}" aria-pressed="${chartShowBuys}" ${chartInterval === "day" ? "" : "disabled"}><i></i><span class="chart-marker-full">매수</span><span class="chart-marker-short">B</span></button>
-          <button class="chart-range-btn marker-toggle sell ${chartShowSells ? "active" : ""}" type="button" data-marker-toggle="sell" aria-label="매도 마커" title="${chartInterval === "day" ? "매도 마커" : "일 단위에서만 표시"}" aria-pressed="${chartShowSells}" ${chartInterval === "day" ? "" : "disabled"}><i></i><span class="chart-marker-full">매도</span><span class="chart-marker-short">S</span></button>
+          <button class="chart-range-btn marker-toggle buy ${chartShowBuys ? "active" : ""}" type="button" data-marker-toggle="buy" aria-label="매수 마커" title="매수 마커" aria-pressed="${chartShowBuys}"><i></i><span class="chart-marker-full">매수</span><span class="chart-marker-short">B</span></button>
+          <button class="chart-range-btn marker-toggle sell ${chartShowSells ? "active" : ""}" type="button" data-marker-toggle="sell" aria-label="매도 마커" title="매도 마커" aria-pressed="${chartShowSells}"><i></i><span class="chart-marker-full">매도</span><span class="chart-marker-short">S</span></button>
         </span>
       ` : ""}
     </div>
@@ -1565,9 +1565,8 @@ function renderLineChart(payload) {
   normalizeChartRangeForPayloads([payload], false, "all");
   const points = filterChartPoints(allPoints, chartRange);
   // All eligible markers contribute to the scale, including hidden buy/sell sides.
-  const allChartTransactions = chartInterval === "day"
-    ? transactionsForChart(payload, points)
-    : [];
+  // 주·월 단위도 그린다(2026-12-10 사용자 지시) — 그 주·달 봉에 붙이고 같은 방향은 한 마커로 묶는다.
+  const allChartTransactions = transactionsForChart(payload, points, chartInterval);
   const chartTransactions = allChartTransactions.filter(tx => (tx.side === "BUY" ? chartShowBuys : chartShowSells));
   renderChartIdentity(payload);
   if (points.length < 2) {
@@ -1817,10 +1816,18 @@ function renderLineChart(payload) {
   const usedSlotShare = (points.length + futureCount) / slotCount;
   const labelEvery = Math.max(1, Math.ceil(vGrid.ticks.length / Math.max(1, 8 * usedSlotShare)));
   const markers = chartTransactions.map((tx, index) => {
-    const pointIndex = nearestPointIndex(points, tx.date);
+    const pointIndex = tx.pointIndex ?? nearestPointIndex(points, tx.date);
     const x = xFor(pointIndex);
     const y = yFor(tx.price);
     const isBuy = tx.side === "BUY";
+    const sideText = isBuy ? "매수" : "매도";
+    const qtyText = `${tradeQtyText(tx.qty, payload.ticker)}주`;
+    const priceText = chartMoney(tx.price, tx.currency || payload.currency, payload.ticker);
+    // 주·월 봉에서 여러 건을 묶은 마커는 기간·건수·평균가를 보인다. 한 건이면 일 단위와 같은 문구.
+    const grouped = (tx.count || 1) > 1;
+    const dateText = grouped && tx.firstDate !== tx.date
+      ? `${chartFullDateLabel(tx.firstDate)}~${chartFullDateLabel(tx.date).slice(5)}`
+      : chartFullDateLabel(tx.date);
     return {
       ...tx,
       key: `${tx.date}-${tx.side}-${index}`,
@@ -1828,7 +1835,9 @@ function renderLineChart(payload) {
       cls: isBuy ? "buy" : "sell",
       x,
       y,
-      tooltip: `${chartFullDateLabel(tx.date)} · ${tx.side === "BUY" ? "매수" : "매도"} ${tradeQtyText(tx.qty, payload.ticker)}주 · ${chartMoney(tx.price, tx.currency || payload.currency, payload.ticker)} · ${tx.account || tx.member || "-"}`,
+      tooltip: grouped
+        ? `${dateText} · ${sideText} ${tx.count}건 ${qtyText} · 평균 ${priceText} · ${tx.account || "-"}`
+        : `${dateText} · ${sideText} ${qtyText} · ${priceText} · ${tx.account || tx.member || "-"}`,
     };
   });
   const extremes = (chartType === "candle" ? chartCandleExtremes(points) : chartExtremes(values)).map(item => {

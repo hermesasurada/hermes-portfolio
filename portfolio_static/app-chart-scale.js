@@ -357,13 +357,46 @@ function chartLinePath(pts) {
   return chartSmoothLines ? smoothLinePath(pts) : straightLinePath(pts);
 }
 
-function transactionsForChart(payload, points) {
+// 일 단위는 거래마다 마커 하나. 주·월 단위(2026-12-10 사용자 지시 '주봉·월봉에서도 매매내역')는 거래를 그 주·달의
+// 봉(pointIndex)에 붙이고, 한 봉 안의 같은 방향 거래는 한 마커로 묶는다 — 따로 그리면 같은 x에 원이 겹쳐 눌리지 않는다.
+// 묶은 마커의 가격은 수량 가중 평균(수량 합이 0이면 단순 평균), date는 그 봉 안 마지막 거래일.
+function transactionsForChart(payload, points, interval = "day") {
   const start = points[0]?.date;
   const end = points[points.length - 1]?.date;
   if (!start || !end) return [];
-  return (payload.transactions || [])
-    .filter(tx => tx.date >= start && tx.date <= end && Number.isFinite(Number(tx.price)))
+  const clean = (payload.transactions || [])
+    .filter(tx => tx.date && Number.isFinite(Number(tx.price)))
     .map(tx => ({ ...tx, price: Number(tx.price), qty: Number(tx.qty || 0) }));
+  if (interval !== "week" && interval !== "month") {
+    return clean.filter(tx => tx.date >= start && tx.date <= end);
+  }
+  // 봉의 날짜는 그 주·달의 마지막 거래일이라 날짜 범위가 아니라 주·달 키로 맞춘다(첫 봉의 주초 거래도 잡힌다).
+  const indexByKey = new Map(points.map((point, index) => [chartIntervalKey(point.date, interval), index]));
+  const groups = new Map();
+  clean.forEach(tx => {
+    const pointIndex = indexByKey.get(chartIntervalKey(tx.date, interval));
+    if (pointIndex === undefined) return;
+    const key = `${pointIndex}|${tx.side}`;
+    const group = groups.get(key) || groups.set(key, {
+      side: tx.side, pointIndex, currency: tx.currency, count: 0, qty: 0, amount: 0, priceSum: 0,
+      firstDate: tx.date, date: tx.date, accounts: [],
+    }).get(key);
+    group.count += 1;
+    group.qty += tx.qty;
+    group.amount += tx.price * tx.qty;
+    group.priceSum += tx.price;
+    if (tx.date < group.firstDate) group.firstDate = tx.date;
+    if (tx.date > group.date) group.date = tx.date;
+    const account = tx.account || tx.member;
+    if (account && !group.accounts.includes(account)) group.accounts.push(account);
+  });
+  return [...groups.values()]
+    .map(group => ({
+      ...group,
+      price: group.qty > 0 ? group.amount / group.qty : group.priceSum / group.count,
+      account: group.accounts.join(", "),
+    }))
+    .sort((a, b) => a.pointIndex - b.pointIndex || a.side.localeCompare(b.side));
 }
 
 function nearestPointIndex(points, dateText) {
