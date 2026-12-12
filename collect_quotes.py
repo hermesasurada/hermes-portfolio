@@ -21,7 +21,7 @@ from portfolio_core.price_store import (
     save_daily_prices,
     update_collector_run,
 )
-from portfolio_core.snapshot_collector import collect_snapshots
+from portfolio_core.snapshot_collector import collect_snapshots, source_failures
 from portfolio_core.technical_stats import refresh_technical_stats_cache
 
 TECHNICAL_REFRESH_SECONDS = 10 * 60
@@ -86,7 +86,13 @@ def main() -> int:
         print(f"Snapshot updated {len(fetched)} tickers / {row_count} rows")
         if errors:
             print(f"Missing {len(errors)} tickers: {', '.join(errors)}")
-        return 0 if fetched or not errors else 1
+        # 소스가 통째로(또는 묶음 단위로) 실패했으면 다른 소스가 몇 종목 받았어도 실패로 끝낸다.
+        # 예전엔 낮에 네이버가 코스피 한 건만 받아도 0으로 끝나, 야후 전 종목 누락 50회가 성공으로 기록됐다
+        # (2026-11-29~12-10). 응답에서 몇 종목만 빠진 것은 야후의 평소 모습이라 실패로 치지 않는다.
+        failures = source_failures()
+        for failure in failures:
+            print(f"Source failed: {failure}")
+        return 1 if failures or (errors and not fetched) else 0
 
 
 if __name__ == "__main__":

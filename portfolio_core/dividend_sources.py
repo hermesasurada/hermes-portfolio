@@ -20,7 +20,10 @@ from .opendart_dividends import fetch_opendart_dividends, is_opendart_candidate
 from .paths import KST
 from .tickers import normalize_yfinance_symbol, ticker_currency
 
-DIVIDEND_CACHE_HOURS = 24
+# 일배치는 하루 한 번 같은 시각(07:17)에 돈다. 기준이 24시간이면 전날 찍은 시각이 '23시간 59분 전'이라
+# 아직 신선하다고 걸러져 하루 걸러 한 번만 실제로 수집됐다(2026-11-17~12-12 로그: 07:19 종료와 08:45 종료가 번갈아).
+# 실적일(collect_prices --earnings-max-age-hours, 2026-11-25)과 같은 12시간으로 맞춘다.
+DIVIDEND_CACHE_HOURS = 12
 NASDAQ_HEADERS = {
     "Accept": "application/json, text/plain, */*",
     "Origin": "https://www.nasdaq.com",
@@ -117,6 +120,13 @@ def _cache_due(fetched_at: str | None) -> bool:
 POLYGON_ENV_PATH = Path.home() / ".hermes" / "polygon.env"
 POLYGON_MAX_PER_MIN = 5
 POLYGON_DIVIDENDS_URL = "https://api.polygon.io/v3/reference/dividends"
+# 미국 종목 한 개에 12초(분당 5콜)라 417종목을 매일 다 물으면 84분이다(2026-12-13 실측 91분, 크론 한도 120분).
+# 그래서 매일은 '최근 선언된 배당 전체'를 티커 조건 없이 한두 번에 받아(2026-12-13: 10일치 836건 = 1콜)
+# 새 선언이 있는 종목만 종목별로 다시 받고, 나머지는 일주일에 한 번씩 요일을 나눠 전체 재수집한다(dividend_refresh).
+POLYGON_FEED_DAYS = 14               # 선언일 기준 조회 창 — 며칠 빠진 실행이 있어도 겹치게
+POLYGON_FEED_MAX_PAGES = 6           # 이보다 길면 조회 실패로 보고 종목별 전체 수집으로 물러난다
+POLYGON_FULL_REFRESH_DAYS = 7        # 종목별 전체 재수집 주기(요일 나눔)
+POLYGON_FULL_REFRESH_MAX_AGE_DAYS = 9   # 실행이 빠져 제 요일을 놓쳤을 때의 상한
 _polygon_key_cache: str | None = None
 _polygon_call_times: list[float] = []
 
@@ -179,22 +189,54 @@ def _fetch_polygon_dividends(ticker: str) -> list[dict]:
     _polygon_throttle()
     with urllib.request.urlopen(req, timeout=15) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    events = []
-    for row in data.get("results", []):
-        ex_date = row.get("ex_dividend_date")
-        if not ex_date:
-            continue
-        events.append({
-            "ticker": ticker,
-            "ex_date": ex_date,
-            "pay_date": row.get("pay_date"),
-            "declaration_date": row.get("declaration_date"),
-            "record_date": row.get("record_date"),
-            "amount": _float_value(row.get("cash_amount")),
-            "currency": row.get("currency") or "USD",
-            "source": "polygon",
-        })
-    return events
+    return [event for event in (_polygon_event(row, ticker) for row in data.get("results") or []) if event]
+
+
+def _polygon_event(row: dict, ticker: str) -> dict | None:
+    ex_date = row.get("ex_dividend_date")
+    if not ex_date:
+        return None
+    return {
+        "ticker": ticker,
+        "ex_date": ex_date,
+        "pay_date": row.get("pay_date"),
+        "declaration_date": row.get("declaration_date"),
+        "record_date": row.get("record_date"),
+        "amount": _float_value(row.get("cash_amount")),
+        "currency": row.get("currency") or "USD",
+        "source": "polygon",
+    }
+
+
+def fetch_polygon_recent_declarations(days: int = POLYGON_FEED_DAYS) -> dict[str, list[dict]]:
+    """최근 days일 안에 선언된 배당 전부 → {티커: [이벤트]}. 티커 조건 없는 조회라 한두 콜이면 끝난다.
+    키가 없거나 응답이 이상하거나 쪽수가 상한을 넘으면 예외 — 호출부가 종목별 전체 수집으로 물러난다."""
+    key = _polygon_api_key()
+    if not key:
+        raise RuntimeError("polygon api key missing")
+    since = (today_kst() - timedelta(days=days)).isoformat()
+    url = f"{POLYGON_DIVIDENDS_URL}?" + urllib.parse.urlencode({
+        "declaration_date.gte": since, "limit": 1000, "order": "asc", "sort": "declaration_date", "apiKey": key,
+    })
+    by_ticker: dict[str, list[dict]] = {}
+    for _page in range(POLYGON_FEED_MAX_PAGES):
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "portfolio-dividends/1.0"})
+        _polygon_throttle()
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        results = data.get("results")
+        if not isinstance(results, list):
+            raise RuntimeError(f"polygon feed: unexpected response ({data.get('status')})")
+        for row in results:
+            ticker = str(row.get("ticker") or "").upper()
+            event = _polygon_event(row, ticker) if ticker else None
+            if event:
+                by_ticker.setdefault(ticker, []).append(event)
+        next_url = data.get("next_url")
+        if not next_url:
+            return by_ticker
+        url = next_url + ("&" if "?" in next_url else "?") + urllib.parse.urlencode({"apiKey": key})
+    raise RuntimeError(f"polygon feed: more than {POLYGON_FEED_MAX_PAGES} pages")
 
 
 POLYGON_TICKER_URL = "https://api.polygon.io/v3/reference/tickers/{ticker}"

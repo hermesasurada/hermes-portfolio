@@ -12,7 +12,7 @@ from functools import lru_cache
 from urllib.parse import quote
 
 from .paths import KST
-from .tickers import asset_class, is_korean_stock_ticker, kr_ticker_code, normalize_yfinance_symbol
+from .tickers import asset_class, display_name, is_korean_stock_ticker, kr_ticker_code, normalize_yfinance_symbol
 
 STATS_CACHE_SECONDS = 30 * 60
 STATS_CACHE_VERSION = 8
@@ -369,6 +369,21 @@ def store_ticker_sector(conn: sqlite3.Connection, ticker: str, sector: str) -> N
     )
 
 
+def store_ticker_name(conn: sqlite3.Connection, ticker: str, name: str) -> None:
+    """이름이 빈 종목만 채운다(등록 때 야후 조회가 실패해 빈 채로 남은 6종목, 2026-12-13).
+    이미 있는 이름과 사용자가 고친 노출명칭(display_name)은 건드리지 않는다."""
+    if not name:
+        return
+    conn.execute(
+        "UPDATE tickers SET name = ? WHERE ticker = ? AND TRIM(COALESCE(name, '')) = ''",
+        (name, ticker),
+    )
+    conn.execute(
+        "UPDATE tickers SET display_name = ? WHERE ticker = ? AND TRIM(COALESCE(display_name, '')) = ''",
+        (display_name(name, ticker), ticker),
+    )
+
+
 # 한국 종목은 시총·P/E·P/B·배당을 네이버에서 받고, 수익성·성장·재무·보유율은 야후에서 보완한다(2026-11-21 사용자 승인 —
 # 네이버 경로만 쓰던 탓에 한국 개별주의 이 지표들이 전부 비어 있었다). 야후 info는 네이버 원본 안 "yahoo_info"에 담는다.
 # 한국 ETF의 운용보수(총보수 %)는 네이버 ETF 기본정보의 totalFee — 원본 안 "etf_total_fee".
@@ -554,6 +569,7 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
                     fetched = True
                     # GICS 섹터는 정적 속성이라 tickers에 저장 (관심목록 섹터 컬럼·필터용)
                     store_ticker_sector(conn, ticker, str(info.get("sector") or "").strip())
+                    store_ticker_name(conn, ticker, str(info_name or "").strip())
         except Exception as exc:
             print(f"[stats] fundamentals failed for {ticker}: {exc}")
             if stale:

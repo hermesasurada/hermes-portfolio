@@ -12,7 +12,12 @@ from urllib.parse import quote
 
 from .collectors import CollectedPrice, fetch_crypto_krw, fx_yahoo_symbol
 from .constants import MARKET_INDEXES
-from .db import connect, ensure_live_quote_cache_table, ensure_quote_source_state_table
+from .db import (
+    connect,
+    ensure_live_quote_cache_table,
+    ensure_quote_source_misses_table,
+    ensure_quote_source_state_table,
+)
 from .market_calendar import korea_equity_calendar_day
 from .paths import KST
 from .price_store import load_watch
@@ -20,7 +25,19 @@ from .tickers import kr_ticker_code, normalize_yfinance_symbol, ticker_currency
 from .us_live_quotes import yahoo_quote_batch
 
 YAHOO_BATCH_SIZE = 120
+# 대기 시간은 실패 성격으로 나눈다(2026-12-13). 차단(403·418·429)만 5분~1시간으로 길게 물러나고,
+# 그 밖의 일시 오류(DNS·타임아웃·5xx·null 응답)는 첫 실패 뒤 다음 분 실행이 바로 다시 묻고 최대 5분만 쉰다.
+# 예전엔 모든 실패가 60초→1시간으로 배로 늘어, 몇 분짜리 장애 뒤에도 복구가 최대 19분 늦었다(2026-12-10).
+RATE_LIMIT_STATUSES = (403, 418, 429)
+RATE_LIMIT_BACKOFF_MIN_SECONDS = 5 * 60
 BACKOFF_MAX_SECONDS = 60 * 60
+TRANSIENT_BACKOFF_FIRST_SECONDS = 30
+TRANSIENT_BACKOFF_MAX_SECONDS = 5 * 60
+# 한 실행에서 묶음이 연달아 이만큼 실패하면 네트워크 장애로 보고 남은 묶음은 묻지 않는다(묶음마다 8초 타임아웃).
+YAHOO_CHUNK_ABORT_AFTER = 2
+SOURCE_MISS_KEEP_DAYS = 14
+# 이번 실행에서 통째로 또는 일부 묶음이 실패한 소스. collect_snapshots가 비우고, collect_quotes가 종료 코드에 쓴다.
+_SOURCE_FAILURES: list[str] = []
 NAVER_HEADERS = {
     "Accept": "*/*",
     "Referer": "https://finance.naver.com/",
@@ -63,6 +80,63 @@ def record_source_success(source: str) -> None:
         conn.commit()
 
 
+def source_failures() -> list[str]:
+    """직전 collect_snapshots 실행에서 실패한 소스 설명(없으면 빈 목록)."""
+    return list(_SOURCE_FAILURES)
+
+
+def backoff_seconds(failure_count: int, status: object = None) -> int:
+    """연속 실패 횟수 → 다음 시도까지 쉴 시간(지터 제외)."""
+    step = 60 * (2 ** min(max(failure_count, 1) - 1, 6))
+    if status in RATE_LIMIT_STATUSES:
+        return min(BACKOFF_MAX_SECONDS, max(RATE_LIMIT_BACKOFF_MIN_SECONDS, step))
+    if failure_count <= 1:
+        return TRANSIENT_BACKOFF_FIRST_SECONDS
+    return min(TRANSIENT_BACKOFF_MAX_SECONDS, step)
+
+
+def record_source_miss(source: str, error: object) -> None:
+    """수집을 못 한 실행을 시간대별로 센다 — 08:45 점검이 '하루에 몇 분이나 못 받았나'를 읽는다.
+    성공 실행이 실패 흔적(quote_source_state)을 지우므로 따로 남긴다. 기록 실패가 수집을 막지 않는다."""
+    try:
+        now = datetime.now(KST)
+        with connect() as conn:
+            ensure_quote_source_misses_table(conn)
+            conn.execute(
+                """
+                INSERT INTO quote_source_misses (source, hour, misses, last_error)
+                VALUES (?, ?, 1, ?)
+                ON CONFLICT(source, hour) DO UPDATE SET
+                  misses = misses + 1,
+                  last_error = excluded.last_error
+                """,
+                (source, now.strftime("%Y-%m-%d %H"), str(error)[:300]),
+            )
+            conn.execute(
+                "DELETE FROM quote_source_misses WHERE hour < ?",
+                ((now - timedelta(days=SOURCE_MISS_KEEP_DAYS)).strftime("%Y-%m-%d %H"),),
+            )
+            conn.commit()
+    except Exception as exc:
+        print(f"  x source miss log skipped: {exc}")
+
+
+def _backoff_reason(source: str, wait_seconds: int) -> str:
+    """쉬는 중인 실행의 실패 설명 — 물러나게 만든 원래 오류를 함께 적는다."""
+    try:
+        with connect() as conn:
+            row = conn.execute("SELECT last_error FROM quote_source_state WHERE source = ?", (source,)).fetchone()
+        cause = str(row["last_error"] or "") if row else ""
+    except Exception:
+        cause = ""
+    return f"backoff active ({wait_seconds}s remaining)" + (f" after: {cause}" if cause else "")
+
+
+def _source_failed(source: str, error: object) -> None:
+    _SOURCE_FAILURES.append(f"{source}: {str(error)[:160]}")
+    record_source_miss(source, error)
+
+
 def record_source_failure(source: str, error: Exception) -> int:
     with connect() as conn:
         ensure_quote_source_state_table(conn)
@@ -71,9 +145,7 @@ def record_source_failure(source: str, error: Exception) -> int:
             (source,),
         ).fetchone()
         failure_count = int(row["failure_count"] or 0) + 1 if row else 1
-        status = getattr(error, "code", None)
-        minimum = 5 * 60 if status in (403, 418, 429) else 60
-        delay = min(BACKOFF_MAX_SECONDS, max(minimum, 60 * (2 ** min(failure_count - 1, 6))))
+        delay = backoff_seconds(failure_count, getattr(error, "code", None))
         delay += random.randint(0, min(30, max(1, delay // 10)))
         conn.execute(
             """
@@ -227,23 +299,44 @@ def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
     ready, wait_seconds = source_ready("yahoo")
     if not ready:
         print(f"  - yahoo backoff active ({wait_seconds}s remaining)")
+        _source_failed("yahoo", _backoff_reason("yahoo", wait_seconds))
         return [], [ticker for ticker, _ in requests.values()]
 
+    # 묶음(120종목)마다 따로 받는다. 한 묶음이 실패해도 받은 묶음은 저장한다 — 예전엔 다섯 묶음 중
+    # 하나만 터져도 전부 버리고 전 종목을 누락으로 돌렸다(2026-11-29 이후 '전 종목 누락' 50회).
     rows: dict[str, dict] = {}
-    try:
-        for batch in chunks(list(requests), YAHOO_BATCH_SIZE):
-            rows.update(yahoo_quote_batch(batch))
-    except Exception as exc:
+    batches = chunks(list(requests), YAHOO_BATCH_SIZE)
+    chunk_errors: list[tuple[int, Exception]] = []
+    succeeded = 0
+    failed_in_row = 0
+    for index, batch in enumerate(batches):
+        if failed_in_row >= YAHOO_CHUNK_ABORT_AFTER:
+            break
         try:
-            delay = record_source_failure("yahoo", exc)
+            rows.update(yahoo_quote_batch(batch))
+            succeeded += 1
+            failed_in_row = 0
+        except Exception as exc:
+            chunk_errors.append((index, exc))
+            failed_in_row += 1
+    if chunk_errors and not succeeded:
+        last_error = chunk_errors[-1][1]
+        try:
+            delay = record_source_failure("yahoo", last_error)
         except Exception:
             delay = 60
-        print(f"  x yahoo batch: {exc} (backoff {delay}s)")
+        print(f"  x yahoo batch: {last_error} (backoff {delay}s)")
+        _source_failed("yahoo", last_error)
         return [], [ticker for ticker, _ in requests.values()]
     try:
         record_source_success("yahoo")
     except Exception as exc:
         print(f"  x Yahoo source state write skipped: {exc}")
+    if chunk_errors:
+        # 일부만 실패: 물러나지 않고 다음 분 실행이 다시 받는다. 실패한 묶음의 종목은 아래에서 누락으로 잡힌다.
+        for index, exc in chunk_errors:
+            print(f"  x yahoo chunk {index + 1}/{len(batches)}: {exc}")
+        _source_failed("yahoo", f"{len(batches) - succeeded}/{len(batches)} chunks failed: {chunk_errors[-1][1]}")
     try:
         save_live_quote_rows(rows)
     except Exception as exc:
@@ -323,6 +416,7 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
     ready, wait_seconds = source_ready("naver-realtime")
     if not ready:
         print(f"  - naver backoff active ({wait_seconds}s remaining)")
+        _source_failed("naver-realtime", _backoff_reason("naver-realtime", wait_seconds))
         return [], [*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])]
 
     fetched: list[CollectedPrice] = []
@@ -381,6 +475,7 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
         except Exception:
             delay = 60
         print(f"  x naver batch: {exc} (backoff {delay}s)")
+        _source_failed("naver-realtime", exc)
         return [], [*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])]
     try:
         record_source_success("naver-realtime")
@@ -395,6 +490,7 @@ def collect_snapshots(categories: list[str], tickers: list[str] | None = None) -
     watch = load_watch(categories=categories, tickers=tickers)
     fetched: list[CollectedPrice] = []
     errors: list[str] = []
+    _SOURCE_FAILURES.clear()
 
     yahoo_rows, yahoo_errors = fetch_yahoo_snapshots(watch)
     fetched.extend(yahoo_rows)

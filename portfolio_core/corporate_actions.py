@@ -9,7 +9,9 @@ from .dates import now_kst_text, parse_iso_date, positive_float
 from .paths import KST
 from .tickers import normalize_yfinance_symbol, normalize_tickers
 
-SPLIT_CACHE_HOURS = 24
+# 배당과 같은 이유로 12시간(dividend_sources.DIVIDEND_CACHE_HOURS 설명): 24시간이면 종목별로 찍힌 시각이
+# 다음 날 실행 시각보다 몇 초 늦은 종목이 걸러져, 하루는 256종목·다음 날은 428종목만 갱신됐다(2026-12-12·13).
+SPLIT_CACHE_HOURS = 12
 
 # 미조정 주당 금액(선언 당시 단위)을 주는 소스 — 이후 분할만큼 소급 나눗셈 필요
 UNADJUSTED_DIVIDEND_SOURCES = {"polygon", "nasdaq", "opendart"}

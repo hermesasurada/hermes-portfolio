@@ -8,11 +8,13 @@
 - 실적일 수집 최신성
 - 가격 정체: 전체 최신일 대비 4일 초과 뒤처진 종목
 - 실시간·일배치 가격 수집 중단/0건: collector_runs 'price', 'price-daily'
+- 시세 소스 실패 누적: 최근 24시간에 수집을 못 한 분 단위 실행 수(quote_source_misses)
 """
 from __future__ import annotations
 
+import sqlite3
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,8 +43,15 @@ DAILY_PRICE_RUN_SCOPES = (
     ("overseas", "해외", 84),
     ("kr", "한국", 72),
 )
-DAILY_CACHE_MAX_AGE_HOURS = 60  # 24h TTL과 크론 시각 차이로 이틀째 갱신되는 정상 주기 허용
+# 배당·분할 캐시는 매일 07:17 배치가 전 종목을 확인한다(캐시 기준 12시간, 미국 종목은 Polygon 선언 피드 대조).
+# 08:45 점검 때 정상이면 2시간 이내이고, 하루가 통째로 빠지면 다음 날 점검(약 49시간)에서 걸린다.
+# 예전 60시간은 '24시간 기준 탓에 하루 걸러 갱신'을 정상으로 받아 주던 값이다(2026-12-13 수정).
+# 30시간 아래로 낮추면 피드 실패로 전 종목을 종목별로 받는 날(약 90분, 08:45를 넘김) 거짓 경보가 난다.
+DAILY_CACHE_MAX_AGE_HOURS = 36
 MARKET_CACHE_MAX_AGE_HOURS = 120  # 주말·휴장 뒤 첫 일배치 전까지 허용
+# 시세 소스(야후·네이버)가 실패해 못 받은 분 단위 실행이 최근 24시간에 이만큼 쌓이면 알린다.
+# 몇 분짜리 일시 오류는 평소에도 있어(2026-11-29~12-12 하루 0~6회) 알리지 않고, 12-10(47회) 같은 날만 걸린다.
+QUOTE_MISS_ALERT_RUNS = 30
 
 
 def _run_age_hours(updated_at: str | None) -> float | None:
@@ -117,9 +126,35 @@ def _check_run_group(
         problems.append(f"{label} 결과 0건 ({legacy_run['updated_at']})")
 
 
+def quote_miss_problems(conn: sqlite3.Connection) -> list[str]:
+    since = (datetime.now(KST) - timedelta(hours=24)).strftime("%Y-%m-%d %H")
+    try:
+        rows = conn.execute(
+            """
+            SELECT source, SUM(misses) AS misses,
+                   (SELECT last_error FROM quote_source_misses latest
+                    WHERE latest.source = m.source AND latest.hour >= ?
+                    ORDER BY latest.hour DESC LIMIT 1) AS last_error
+            FROM quote_source_misses m
+            WHERE hour >= ?
+            GROUP BY source
+            ORDER BY source
+            """,
+            (since, since),
+        ).fetchall()
+    except sqlite3.OperationalError:   # 수집기가 아직 표를 만들기 전
+        return []
+    return [
+        f"시세 수집 실패({row['source']}) 최근 24시간 {int(row['misses'])}회 — 마지막 오류: {row['last_error'] or '-'}"
+        for row in rows
+        if int(row["misses"] or 0) >= QUOTE_MISS_ALERT_RUNS
+    ]
+
+
 def check() -> list[str]:
     with connect() as conn:
         diag = load_collection_diagnostics(conn)
+        quote_misses = quote_miss_problems(conn)
         fundamentals = [dict(row) for row in conn.execute(
             """
             SELECT t.ticker, t.name, s.version, s.fetched_at, s.source
@@ -245,6 +280,7 @@ def check() -> list[str]:
         DAILY_PRICE_RUN_MAX_AGE_HOURS,
     )
 
+    problems.extend(quote_misses)
     return problems
 
 

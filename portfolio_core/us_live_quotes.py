@@ -96,6 +96,32 @@ def us_market_status() -> dict:
 YAHOO_BATCH_SIZE = 120
 
 
+class YahooQuoteUnavailable(RuntimeError):
+    """야후 시세 응답에 결과 목록이 없다(`quoteResponse.result`가 null이거나 응답 틀이 다름)."""
+
+
+def _quote_results(payload: object) -> list | None:
+    """시세 응답의 결과 목록. 목록이 아니면(null·틀 다름) None — 빈 목록 []은 '해당 종목 없음'으로 정상이다."""
+    response = payload.get("quoteResponse") if isinstance(payload, dict) else None
+    results = response.get("result") if isinstance(response, dict) else None
+    return results if isinstance(results, list) else None
+
+
+def _quote_error_text(payload: object) -> str:
+    error = None
+    if isinstance(payload, dict):
+        for key in ("quoteResponse", "finance"):
+            block = payload.get(key)
+            if isinstance(block, dict) and block.get("error"):
+                error = block["error"]
+                break
+    if isinstance(error, dict):
+        detail = " ".join(str(error.get(key) or "") for key in ("code", "description")).strip()
+    else:
+        detail = str(error or "").strip()
+    return f"Yahoo quote result is null{': ' + detail[:200] if detail else ''}"
+
+
 def _yahoo_quote_chunk(symbols: list[str], fields: str) -> dict[str, dict]:
     base = (
         "https://query1.finance.yahoo.com/v7/finance/quote"
@@ -114,8 +140,15 @@ def _yahoo_quote_chunk(symbols: list[str], fields: str) -> dict[str, dict]:
             raise
         opener, crumb = _yahoo_session(force=True)  # 크럼 만료 → 1회만 재발급 후 재시도
         payload = _call(opener, crumb)
-    results = payload.get("quoteResponse", {}).get("result", [])
-    return {str(item.get("symbol", "")).upper(): item for item in results if item.get("symbol")}
+    results = _quote_results(payload)
+    if results is None:
+        # 야후가 200으로 `"result": null`을 줄 때가 있다(서버 쪽 일시 오류, 2026-12-08~10에 10회).
+        # 예전엔 None을 그대로 돌다가 TypeError로 터졌다. 한 번만 바로 다시 묻고, 그래도 없으면 이름 붙은 오류로 올린다.
+        payload = _call(opener, crumb)
+        results = _quote_results(payload)
+        if results is None:
+            raise YahooQuoteUnavailable(_quote_error_text(payload))
+    return {str(item.get("symbol", "")).upper(): item for item in results if isinstance(item, dict) and item.get("symbol")}
 
 
 def yahoo_quote_batch(symbols: list[str], chunk_size: int = YAHOO_BATCH_SIZE) -> dict[str, dict]:

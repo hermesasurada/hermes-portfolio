@@ -260,6 +260,21 @@ def ensure_quote_source_state_table(conn: sqlite3.Connection) -> None:
     )
 
 
+def ensure_quote_source_misses_table(conn: sqlite3.Connection) -> None:
+    # 시세 소스가 통째로(또는 일부 묶음이) 실패한 실행 수를 KST 시간대별로 센다(snapshot_collector.record_source_miss).
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS quote_source_misses (
+            source TEXT NOT NULL,
+            hour TEXT NOT NULL,
+            misses INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            PRIMARY KEY (source, hour)
+        )
+        """
+    )
+
+
 def ensure_interest_watchlist_tables(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -329,10 +344,17 @@ def ensure_dividend_tables(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS ticker_dividend_cache (
             ticker TEXT PRIMARY KEY,
             fetched_at TEXT NOT NULL,
-            status TEXT
+            status TEXT,
+            full_fetched_at TEXT
         )
         """
     )
+    # fetched_at = 마지막으로 확인한 시각(종목별 전체 수집 또는 Polygon 선언 피드 대조),
+    # full_fetched_at = 마지막 종목별 전체 수집 시각(2026-12-13, dividend_refresh의 주 1회 전체 재수집 판단용).
+    cache_columns = {row["name"] for row in conn.execute("PRAGMA table_info(ticker_dividend_cache)").fetchall()}
+    if cache_columns and "full_fetched_at" not in cache_columns:
+        conn.execute("ALTER TABLE ticker_dividend_cache ADD COLUMN full_fetched_at TEXT")
+        conn.execute("UPDATE ticker_dividend_cache SET full_fetched_at = fetched_at")
     # Polygon 소스용 선언일/기준일 컬럼 보강 (기존 DB 마이그레이션)
     dividend_columns = {row["name"] for row in conn.execute("PRAGMA table_info(dividend_events)").fetchall()}
     for column in ("declaration_date", "record_date"):

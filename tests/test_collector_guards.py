@@ -147,6 +147,39 @@ class DividendStreakTests(unittest.TestCase):
         self.assertNotEqual(self.streak_row()["streaks_fetched_at"], "2020-01-01T00:00:00+09:00")
 
 
+class TickerNameFillTests(unittest.TestCase):
+    """등록 때 이름을 못 받아 빈 채로 남은 종목(2026-09-05 등록 6종목)은 펀더멘털 수집이 채운다."""
+
+    def setUp(self):
+        with connect() as conn:
+            conn.execute("DELETE FROM tickers")
+            conn.executemany(
+                "INSERT INTO tickers (ticker, name, region, currency, added_date, category, display_name) "
+                "VALUES (?, ?, 'US', 'USD', '2026-09-05', 'overseas', ?)",
+                [("GFS", "", ""), ("LLYX", "", "Defiance LLY Long 2x"), ("AMD", "AMD", "AMD")],
+            )
+            conn.commit()
+
+    def names(self):
+        with connect() as conn:
+            return {row["ticker"]: (row["name"], row["display_name"]) for row in conn.execute("SELECT * FROM tickers")}
+
+    def test_fills_only_empty_names_and_keeps_user_display_names(self):
+        from portfolio_core.fundamentals import store_ticker_name
+
+        with connect() as conn:
+            store_ticker_name(conn, "GFS", "GLOBALFOUNDRIES Inc.")
+            store_ticker_name(conn, "LLYX", "Defiance Daily Target 2X Long LLY ETF")
+            store_ticker_name(conn, "AMD", "Advanced Micro Devices, Inc.")
+            store_ticker_name(conn, "GFS", "")
+            conn.commit()
+        self.assertEqual(self.names(), {
+            "GFS": ("GLOBALFOUNDRIES Inc.", "GLOBALFOUNDRIES"),
+            "LLYX": ("Defiance Daily Target 2X Long LLY ETF", "Defiance LLY Long 2x"),
+            "AMD": ("AMD", "AMD"),
+        })
+
+
 class EtfDayChangeTests(unittest.TestCase):
     def test_stops_after_first_failed_chunk(self):
         symbols = [f"ZZ{i:03d}" for i in range(120)]

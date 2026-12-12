@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ _TEST_DB_DIR = tempfile.TemporaryDirectory(prefix="portfolio-test-")
 _db_module.DB_PATH = Path(_TEST_DB_DIR.name) / "stock_history.db"
 _db_module.initialize_schema()
 
+import portfolio_core.watchlist as watchlist_module
 import portfolio_web_server as server
 
 
@@ -83,6 +85,31 @@ class HttpBoundaryTests(unittest.TestCase):
         self.assertEqual((status, payload["error"]), (400, server.BAD_JSON_BODY))
         status, payload = self.post("/api/tags", b"{}", {"Content-Length": str(server.MAX_JSON_BODY_BYTES + 1)})
         self.assertEqual(status, 400)
+
+    def test_watchlist_post_accepts_ticker_strings_and_rejects_other_shapes(self):
+        # 문자열 항목이 .get에서 터져 500으로 나갔다(2026-12-12). 문자열은 티커로 받고, 그 밖의 모양은 400.
+        seen = []
+
+        def fake_upsert(item):
+            seen.append(item)
+            return {"ticker": item["ticker"], "name": item["ticker"], "currency": "USD", "category": "overseas",
+                    "region": "US", "country": None, "quote_type": None}
+
+        with mock.patch.object(watchlist_module, "upsert_ticker", side_effect=fake_upsert), \
+             mock.patch.object(watchlist_module, "auto_assign_interest_groups", return_value={}), \
+             mock.patch.object(watchlist_module, "hydrate_ticker") as hydrate:
+            status, payload = self.post("/api/watchlist", b'{"tickers": ["AAPL", {"ticker": "MSFT"}]}')
+            self.assertEqual(status, 200)
+            self.assertEqual(seen, [{"ticker": "AAPL"}, {"ticker": "MSFT"}])
+            for _ in range(200):          # 배경 동기화 스레드가 대역을 부르고 끝날 때까지(진짜 수집을 부르지 않게)
+                if hydrate.call_count == 2:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(hydrate.call_count, 2)
+            for raw in (b'{"tickers": "AAPL"}', b'{"tickers": [1]}', b'{"tickers": [["AAPL"]]}', b'{"tickers": {"ticker": "AAPL"}}'):
+                status, payload = self.post("/api/watchlist", raw)
+                self.assertEqual(status, 400, raw)
+            self.assertEqual(len(seen), 2)
 
     def test_post_requires_json_content_type(self):
         with mock.patch.object(server, "set_ticker_tags") as save:

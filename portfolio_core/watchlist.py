@@ -81,10 +81,25 @@ def interest_group_note(tickers: list[str], groups: dict[str, str]) -> str:
     return " " + " · ".join(parts) + "."
 
 
-def add_watchlist_async(items: Iterable[dict]) -> dict:
+def watchlist_items(items: object) -> list[dict]:
+    """`tickers` 값 정리: 항목은 `{"ticker": …}` 사전 또는 티커 문자열. 그 밖의 모양은 ValueError(=400) —
+    문자열 항목이 `.get`에서 터져 500으로 나가던 것(2026-12-12 수동 호출)을 막는다."""
+    if not isinstance(items, (list, tuple)):
+        raise ValueError("tickers는 목록이어야 합니다.")
+    cleaned: list[dict] = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"ticker": item}
+        if not isinstance(item, dict):
+            raise ValueError("tickers 항목은 종목코드 문자열이거나 {\"ticker\": …} 객체여야 합니다.")
+        cleaned.append(item)
+    return cleaned
+
+
+def add_watchlist_async(items: Iterable[dict | str]) -> dict:
     """Register tickers immediately, then hydrate them (history/fundamentals/
     earnings/logo) in a background thread so the request returns right away. (#2)"""
-    added = [upsert_ticker(item) for item in items]
+    added = [upsert_ticker(item) for item in watchlist_items(items)]
     # 관심목록 자동 배정(2026-11-27 사용자 지시) — 애매하면 넣지 않아 '기타'에 남는다
     groups = auto_assign_interest_groups(added)
     tickers = [item["ticker"] for item in added]
