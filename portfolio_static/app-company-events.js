@@ -2,6 +2,50 @@
 // 데이터는 증류가 만드는 company-events.latest.json뿐이다. 버튼은 차트 응답의 company_events 요약을 따른다.
 // 표시는 날짜·상태·제목·확인조건까지만(출처·근거·가설·추정 라벨은 넣지 않는다, 2026-11-08 사용자 지시).
 let companyEventsRequest = 0;
+let companyEventsData = null;   // 열려 있는 팝업의 응답 — 중요도 필터를 바꾸면 다시 그린다
+
+// ── 일정 중요도 상·중·하(2026-12-13 사용자 지시, 증류 event_importance 단계가 매긴다) ──────────────
+// 일정 팝업(촉매·공통)과 이 팝업이 같은 필터 하나를 쓴다. 셋 다 켜면 거르지 않아 등급 없는 일정도 보이고,
+// 일부만 켜면 그 등급만 남는다(등급 없는 일정은 숨김) — 8768 리포트 표와 같은 동작. 끈 것만 이 브라우저에 저장.
+// 보이는 일정에 등급이 하나도 없으면(옛 사본·판정 끝난 일정뿐) 필터를 감추고 거르지도 않는다.
+const EVENT_IMPORTANCE = ["상", "중", "하"];
+const EVENT_IMPORTANCE_CLASS = { 상: "high", 중: "mid", 하: "low" };
+const eventImportanceStorageKey = "portfolio.events.importanceHidden";
+const eventImportanceVisible = (() => {
+  try {
+    const hidden = JSON.parse(storageGet(eventImportanceStorageKey) || "null");
+    if (Array.isArray(hidden)) return new Set(EVENT_IMPORTANCE.filter(grade => !hidden.includes(grade)));
+  } catch { /* 저장값이 깨졌으면 모두 켬 */ }
+  return new Set(EVENT_IMPORTANCE);
+})();
+
+function eventImportanceOf(event) {
+  return EVENT_IMPORTANCE.includes(event?.importance) ? event.importance : "";
+}
+function eventImportanceFiltering() {
+  return eventImportanceVisible.size < EVENT_IMPORTANCE.length;
+}
+// graded = 지금 보는 목록에 등급 있는 일정이 하나라도 있는가(없으면 필터를 적용하지 않는다)
+function eventImportancePasses(event, graded = true) {
+  if (!graded || !eventImportanceFiltering()) return true;
+  return eventImportanceVisible.has(eventImportanceOf(event));
+}
+function eventImportanceChipMarkup(event) {
+  const grade = eventImportanceOf(event);
+  return grade ? `<span class="event-importance ${EVENT_IMPORTANCE_CLASS[grade]}" title="중요도 ${grade} · 결과가 주가·가설 판정을 바꿀 수 있는 정도(증류 LLM 판정)">${grade}</span>` : "";
+}
+function eventImportanceFilterMarkup() {
+  return `<span class="event-importance-filter" role="group" aria-label="중요도"><span class="event-importance-label">중요도</span>${
+    EVENT_IMPORTANCE.map(grade => {
+      const active = eventImportanceVisible.has(grade);
+      return `<button class="schedule-chip importance${active ? " active" : ""}" type="button" data-event-importance="${grade}" aria-pressed="${active}">${grade}</button>`;
+    }).join("")}</span>`;
+}
+function toggleEventImportance(grade) {
+  if (!EVENT_IMPORTANCE.includes(grade)) return;
+  if (eventImportanceVisible.has(grade)) eventImportanceVisible.delete(grade); else eventImportanceVisible.add(grade);
+  storageSet(eventImportanceStorageKey, JSON.stringify(EVENT_IMPORTANCE.filter(item => !eventImportanceVisible.has(item))));
+}
 
 function syncChartEventsButton(payload) {
   const button = document.getElementById("chartCompanyEvents");
@@ -64,26 +108,44 @@ function companyEventItemMarkup(event) {
   return `<li class="company-event-item${companyEventPhase(event) === "past" ? " past" : ""}">
     <div class="company-event-date">${companyEventDateMarkup(event)}</div>
     <div class="company-event-body">
-      <div class="company-event-head">${companyEventChipMarkup(event)}<strong class="company-event-title">${esc(companyEventPlain(event.title))}</strong></div>
+      <div class="company-event-head">${eventImportanceChipMarkup(event)}${companyEventChipMarkup(event)}<strong class="company-event-title">${esc(companyEventPlain(event.title))}</strong></div>
       ${condition ? `<div class="company-event-condition">${esc(condition)}</div>` : ""}
     </div>
   </li>`;
 }
 
+// 중요도 필터를 거친 일정. 이 종목에 등급 있는 일정이 없으면 거르지 않는다.
+function companyEventsFiltered(company) {
+  const events = company?.events || [];
+  const graded = events.some(eventImportanceOf);
+  return { graded, events: events.filter(event => eventImportancePasses(event, graded)) };
+}
+
 function companyEventsListMarkup(company) {
+  const { events } = companyEventsFiltered(company);
+  if (!events.length) return `<div class="ticker-tx-empty flat">고른 중요도의 일정이 없습니다.</div>`;
   return `<div class="dividend-history-table-wrap company-events-wrap"><ol class="company-events-list">${
-    sortCompanyEvents(company.events || []).map(companyEventItemMarkup).join("")
+    sortCompanyEvents(events).map(companyEventItemMarkup).join("")
   }</ol></div>`;
 }
 
 function companyEventsSummaryMarkup(company) {
+  const { graded, events } = companyEventsFiltered(company);
   const counts = { upcoming: 0, undated: 0, past: 0 };
-  for (const event of company.events || []) counts[companyEventPhase(event)] += 1;
-  return [
+  for (const event of events) counts[companyEventPhase(event)] += 1;
+  const stats = [
     counts.upcoming ? `다가오는 ${counts.upcoming}` : "",
     counts.undated ? `미정 ${counts.undated}` : "",
     counts.past ? `지난 ${counts.past}` : "",
   ].filter(Boolean).map(text => `<span class="ticker-tx-stat">${esc(text)}</span>`).join(" · ");
+  return `${stats}${graded ? eventImportanceFilterMarkup() : ""}`;
+}
+
+function renderCompanyEvents() {
+  const company = companyEventsData?.company;
+  if (!company?.events?.length) return;
+  document.getElementById("companyEventsSummary").innerHTML = companyEventsSummaryMarkup(company);
+  document.getElementById("companyEventsBody").innerHTML = companyEventsListMarkup(company);
 }
 
 async function openCompanyEvents(ticker, name) {
@@ -95,6 +157,7 @@ async function openCompanyEvents(ticker, name) {
   const foot = document.getElementById("companyEventsFoot");
   document.getElementById("companyEventsTitle").textContent = `${name || ticker} 촉매·일정`;
   document.getElementById("companyEventsTicker").textContent = ticker;
+  companyEventsData = null;
   summary.innerHTML = "";
   foot.textContent = "";
   body.innerHTML = `<div class="ticker-tx-empty flat">불러오는 중…</div>`;
@@ -107,8 +170,8 @@ async function openCompanyEvents(ticker, name) {
       body.innerHTML = `<div class="ticker-tx-empty flat">증류 리포트에 이 종목의 촉매·일정이 없습니다.</div>`;
       return;
     }
-    summary.innerHTML = companyEventsSummaryMarkup(data.company);
-    body.innerHTML = companyEventsListMarkup(data.company);
+    companyEventsData = data;
+    renderCompanyEvents();
   } catch (err) {
     if (request === companyEventsRequest) body.innerHTML = `<div class="ticker-tx-empty error">${esc(err.message || String(err))}</div>`;
   }
@@ -117,6 +180,12 @@ async function openCompanyEvents(ticker, name) {
 document.getElementById("chartCompanyEvents")?.addEventListener("click", event => {
   const { ticker, name } = event.currentTarget.dataset;
   openCompanyEvents(ticker, name);
+});
+document.getElementById("companyEventsSummary")?.addEventListener("click", event => {
+  const grade = event.target.closest?.("[data-event-importance]")?.dataset.eventImportance;
+  if (!grade) return;
+  toggleEventImportance(grade);
+  renderCompanyEvents();
 });
 document.getElementById("companyEventsClose")?.addEventListener("click", () => document.getElementById("companyEventsModal")?.close());
 // 팝업 밖(백드롭) 클릭으로 닫기 — 다른 팝업과 같은 방식

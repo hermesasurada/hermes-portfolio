@@ -211,6 +211,12 @@ def _calendar_day(event, start, end):
     return day if day and start <= day <= end else None
 
 
+def _importance(event: dict) -> str | None:
+    """증류가 매긴 일정 중요도(상·중·하, 2026-12-13). 없거나 다른 값이면 None — 아직 매기지 않은 일정."""
+    value = event.get("importance")
+    return value if value in ("상", "중", "하") else None
+
+
 def _catalysts(ticker_meta: dict, owned: set[str], start, end, logo_hint) -> list[dict]:
     """증류 리포트의 기업별 촉매(제목만). 기업 팝업에서는 판정분이 '지난'에 남는다."""
     try:
@@ -239,6 +245,7 @@ def _catalysts(ticker_meta: dict, owned: set[str], start, end, logo_hint) -> lis
                 "market_cap": meta["market_cap"],
                 "owned": meta["ticker"] in owned,
                 "title": company_events_plain(event.get("title")),
+                "importance": _importance(event),
                 "logo": logo_hint(meta["ticker"], meta["name"]),
             })
     rows.sort(key=lambda row: (row["date"], row["ticker"]))
@@ -261,6 +268,7 @@ def _general_events(start, end) -> list[dict]:
         rows.append({
             "date": day.isoformat(),
             "title": company_events_plain(event.get("title")),
+            "importance": _importance(event),
             # 거시 일정 행은 출처 이름을 갖는다('연준 일정'·'일본은행 일정', 2026-11-29). 없으면 옛 사본의 연준 행
             "cluster": (str(source.get("origin") or "연준 일정").removesuffix(" 일정") if event.get("kind") == "macro"
                         else str(source.get("cluster") or "")),

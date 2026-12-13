@@ -103,11 +103,11 @@ function normalizedScheduleEvents(payload = schedulePayload) {
     if (pay) events.push({ ...base(row), ...money, type: "dividend_pay", date: String(pay).slice(0, 10), estimated: Boolean(row.estimated) });
   }
   for (const row of payload.catalysts || []) {
-    events.push({ ...base(row), type: "catalyst", date: String(row.date || "").slice(0, 10), title: row.title || "", estimated: false });
+    events.push({ ...base(row), type: "catalyst", date: String(row.date || "").slice(0, 10), title: row.title || "", importance: row.importance, estimated: false });
   }
   for (const row of payload.general || []) {
     events.push({ type: "general", ticker: "", name: row.cluster || "공통", market: null, owned: false, marketCapUsd: null,
-      date: String(row.date || "").slice(0, 10), title: row.title || "", estimated: false });
+      date: String(row.date || "").slice(0, 10), title: row.title || "", importance: row.importance, estimated: false });
   }
   return events
     .filter(event => /^\d{4}-\d{2}-\d{2}$/.test(event.date))
@@ -115,7 +115,14 @@ function normalizedScheduleEvents(payload = schedulePayload) {
     .sort(compareScheduleEvents);
 }
 
-function scheduleEventVisible(event) {
+// 중요도(상·중·하, 2026-12-13)는 증류가 촉매·공통 일정에만 매긴다 — 실적·배당 일정은 이 필터를 타지 않는다
+// (유형 칩으로 켜고 끈다). 받은 촉매·공통에 등급이 하나도 없으면 필터를 감추고 거르지 않는다.
+function scheduleImportanceGraded(payload = schedulePayload) {
+  return [...(payload?.catalysts || []), ...(payload?.general || [])].some(eventImportanceOf);
+}
+
+function scheduleEventVisible(event, graded = scheduleImportanceGraded()) {
+  if ((event.type === "catalyst" || event.type === "general") && !eventImportancePasses(event, graded)) return false;
   if (event.type === "general") return scheduleTypeVisible.has("general");
   return scheduleTypeVisible.has(event.type)
     && scheduleMarketVisible.has(event.market)
@@ -125,11 +132,12 @@ function scheduleEventVisible(event) {
 
 function visibleScheduleEvents() {
   const monthKey = scheduleMonthKey(scheduleMonth);
-  return normalizedScheduleEvents().filter(event => event.date.startsWith(monthKey) && scheduleEventVisible(event));
+  const graded = scheduleImportanceGraded();
+  return normalizedScheduleEvents().filter(event => event.date.startsWith(monthKey) && scheduleEventVisible(event, graded));
 }
 
 function scheduleEventDetail(event) {
-  if (event.type === "catalyst" || event.type === "general") return esc(event.title);
+  if (event.type === "catalyst" || event.type === "general") return `${eventImportanceChipMarkup(event)}${esc(event.title)}`;
   if (event.type === "earnings") return event.past ? "발표" : "발표 예정";
   // 주당 배당금은 가격이 아니다 — 소수 첫째 자리로 자르면 $0.26이 $0.3이 된다(2026-11-30 가격 자릿수 변경 때 분리).
   const amount = event.amount == null ? "금액 미정" : `주당 ${dividendMoneyText(event.amount, event.currency)}`;
@@ -194,6 +202,9 @@ function syncScheduleControls(events) {
   document.querySelectorAll("[data-schedule-market]").forEach(button => press(button, scheduleMarketVisible.has(button.dataset.scheduleMarket)));
   document.querySelectorAll("[data-schedule-kind]").forEach(button => press(button, button.dataset.scheduleKind === scheduleKind));
   document.querySelectorAll("[data-schedule-held]").forEach(button => press(button, scheduleHeldOnly));
+  document.querySelectorAll("#scheduleImportanceFilter [data-event-importance]").forEach(button =>
+    press(button, eventImportanceVisible.has(button.dataset.eventImportance)));
+  document.getElementById("scheduleImportanceFilter")?.classList.toggle("hidden", !scheduleImportanceGraded());
   const minDate = localDateFromIso(schedulePayload?.start);
   const maxDate = localDateFromIso(schedulePayload?.end);
   const currentIndex = scheduleMonthIndex(scheduleMonth);
@@ -278,6 +289,10 @@ function initScheduleModal() {
   document.querySelectorAll("[data-schedule-held]").forEach(button => button.addEventListener("click", () => {
     scheduleHeldOnly = !scheduleHeldOnly;
     storageSet(scheduleStorage.heldOnly, scheduleHeldOnly ? "1" : "0");
+    renderSchedule();
+  }));
+  document.querySelectorAll("#scheduleImportanceFilter [data-event-importance]").forEach(button => button.addEventListener("click", () => {
+    toggleEventImportance(button.dataset.eventImportance);
     renderSchedule();
   }));
   document.getElementById("scheduleBody")?.addEventListener("click", event => {

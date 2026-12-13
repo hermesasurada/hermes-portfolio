@@ -40,7 +40,7 @@ class ScheduleCatalystTests(unittest.TestCase):
         data = {"general": {"name": "공통", "events": [
             ev("11월 PMI", "2026-11-23", source={"cluster": "미국"}),
             {"kind": "macro", "date": "2026-12-09", "date_precision": "day", "bucket": "upcoming",
-             "attribution": "fed_calendar", "title": "FOMC 성명 발표"},
+             "attribution": "fed_calendar", "title": "FOMC 성명 발표", "importance": "상"},
             {"kind": "macro", "date": "2026-12-18", "date_precision": "day", "bucket": "upcoming",
              "attribution": "boj_calendar", "title": "일본은행 금융정책결정회의 결과 발표",
              "source": {"scope": "macro", "origin": "일본은행 일정"}},
@@ -51,10 +51,21 @@ class ScheduleCatalystTests(unittest.TestCase):
         with mock.patch.object(company_events, "_cache", return_value=data):
             rows = schedule._general_events(date(2026, 11, 1), date(2026, 12, 31))
         self.assertEqual(rows, [
-            {"date": "2026-11-23", "title": "11월 PMI", "cluster": "미국"},
-            {"date": "2026-12-09", "title": "FOMC 성명 발표", "cluster": "연준"},
-            {"date": "2026-12-18", "title": "일본은행 금융정책결정회의 결과 발표", "cluster": "일본은행"},
+            {"date": "2026-11-23", "title": "11월 PMI", "importance": None, "cluster": "미국"},
+            {"date": "2026-12-09", "title": "FOMC 성명 발표", "importance": "상", "cluster": "연준"},
+            {"date": "2026-12-18", "title": "일본은행 금융정책결정회의 결과 발표", "importance": None, "cluster": "일본은행"},
         ])
+
+    def test_importance_passes_through_only_known_grades(self):
+        """중요도 상·중·하(2026-12-13): 그대로 싣고, 없거나 모르는 값은 None(아직 매기지 않은 일정)."""
+        rows = self.rows([
+            ev("상 일정", "2026-11-20", importance="상"),
+            ev("하 일정", "2026-11-21", importance="하"),
+            ev("등급 없음", "2026-11-22"),
+            ev("모르는 값", "2026-11-23", importance="high"),
+        ])
+        self.assertEqual([(r["title"], r["importance"]) for r in rows],
+                         [("상 일정", "상"), ("하 일정", "하"), ("등급 없음", None), ("모르는 값", None)])
 
 
 if __name__ == "__main__":
