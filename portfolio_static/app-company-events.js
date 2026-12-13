@@ -8,8 +8,10 @@ let companyEventsData = null;   // 열려 있는 팝업의 응답 — 중요도 
 // 일정 팝업(촉매·공통)과 이 팝업이 같은 필터 하나를 쓴다. 셋 다 켜면 거르지 않아 등급 없는 일정도 보이고,
 // 일부만 켜면 그 등급만 남는다(등급 없는 일정은 숨김) — 8768 리포트 표와 같은 동작. 끈 것만 이 브라우저에 저장.
 // 보이는 일정에 등급이 하나도 없으면(옛 사본·판정 끝난 일정뿐) 필터를 감추고 거르지도 않는다.
+// 표시는 별 개수(같은 날 사용자 지시 '별 1개~3개'): 상 ★★★ · 중 ★★ · 하 ★. 값은 그대로 상·중·하이고 설명·낭독 글자에 남긴다.
+// 찐관심 별(--favorite 호박색)과 헷갈리지 않게 본문색을 쓰고, 두 팝업 어디에도 찐관심 별과 같은 줄에 놓이지 않는다.
 const EVENT_IMPORTANCE = ["상", "중", "하"];
-const EVENT_IMPORTANCE_CLASS = { 상: "high", 중: "mid", 하: "low" };
+const EVENT_IMPORTANCE_STARS = { 상: "★★★", 중: "★★", 하: "★" };
 const eventImportanceStorageKey = "portfolio.events.importanceHidden";
 const eventImportanceVisible = (() => {
   try {
@@ -30,15 +32,17 @@ function eventImportancePasses(event, graded = true) {
   if (!graded || !eventImportanceFiltering()) return true;
   return eventImportanceVisible.has(eventImportanceOf(event));
 }
-function eventImportanceChipMarkup(event) {
+// placeholder: 등급 없는 일정에도 같은 폭의 빈 자리를 둬 제목 시작 위치를 맞춘다(일정 팝업 목록용)
+function eventImportanceChipMarkup(event, placeholder = false) {
   const grade = eventImportanceOf(event);
-  return grade ? `<span class="event-importance ${EVENT_IMPORTANCE_CLASS[grade]}" title="중요도 ${grade} · 결과가 주가·가설 판정을 바꿀 수 있는 정도(증류 LLM 판정)">${grade}</span>` : "";
+  if (!grade) return placeholder ? `<span class="event-importance" aria-hidden="true"></span>` : "";
+  return `<span class="event-importance" role="img" aria-label="중요도 ${grade}" title="중요도 ${grade} · 결과가 주가·가설 판정을 바꿀 수 있는 정도(증류 LLM 판정)">${EVENT_IMPORTANCE_STARS[grade]}</span>`;
 }
 function eventImportanceFilterMarkup() {
   return `<span class="event-importance-filter" role="group" aria-label="중요도"><span class="event-importance-label">중요도</span>${
     EVENT_IMPORTANCE.map(grade => {
       const active = eventImportanceVisible.has(grade);
-      return `<button class="schedule-chip importance${active ? " active" : ""}" type="button" data-event-importance="${grade}" aria-pressed="${active}">${grade}</button>`;
+      return `<button class="schedule-chip importance${active ? " active" : ""}" type="button" data-event-importance="${grade}" aria-pressed="${active}" aria-label="중요도 ${grade}" title="중요도 ${grade}">${EVENT_IMPORTANCE_STARS[grade]}</button>`;
     }).join("")}</span>`;
 }
 function toggleEventImportance(grade) {

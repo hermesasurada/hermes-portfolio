@@ -130,14 +130,16 @@ function scheduleEventVisible(event, graded = scheduleImportanceGraded()) {
     && (!scheduleHeldOnly || event.owned);
 }
 
+let scheduleGradedNow = false;   // 지금 그리는 사본에 등급이 있는가 — visibleScheduleEvents가 갱신
 function visibleScheduleEvents() {
   const monthKey = scheduleMonthKey(scheduleMonth);
-  const graded = scheduleImportanceGraded();
+  const graded = scheduleGradedNow = scheduleImportanceGraded();
   return normalizedScheduleEvents().filter(event => event.date.startsWith(monthKey) && scheduleEventVisible(event, graded));
 }
 
 function scheduleEventDetail(event) {
-  if (event.type === "catalyst" || event.type === "general") return `${eventImportanceChipMarkup(event)}${esc(event.title)}`;
+  // 등급이 있는 사본이면 등급 없는 행에도 별 자리를 비워 제목 시작 위치를 맞춘다
+  if (event.type === "catalyst" || event.type === "general") return `${eventImportanceChipMarkup(event, scheduleGradedNow)}<span class="schedule-row-title">${esc(event.title)}</span>`;
   if (event.type === "earnings") return event.past ? "발표" : "발표 예정";
   // 주당 배당금은 가격이 아니다 — 소수 첫째 자리로 자르면 $0.26이 $0.3이 된다(2026-11-30 가격 자릿수 변경 때 분리).
   const amount = event.amount == null ? "금액 미정" : `주당 ${dividendMoneyText(event.amount, event.currency)}`;
