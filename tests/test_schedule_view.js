@@ -72,4 +72,17 @@ store['portfolio.schedule.types'] = JSON.stringify(['earnings', 'catalyst']);
 assert.deepEqual(h.plain([...run('scheduleHiddenTypes()')]).sort(), ['dividend_base', 'dividend_pay']);
 store['portfolio.schedule.hiddenTypes'] = JSON.stringify(['general']);
 assert.deepEqual(h.plain([...run('scheduleHiddenTypes()')]), ['general']);
+
+// 조건을 바꿔도 보던 날짜에 머문다(2026-12-13 사용자 지시 — 예전엔 다시 그릴 때마다 그 달 첫 날로 올라갔다).
+// 유형·시장·종류·보유·중요도 다섯 조건은 keepPosition으로 다시 그리고, 달 이동·열기는 오늘(또는 맨 위)로 간다.
+{
+  const js = h.readStatic('app-calendar.js');
+  const handlers = js.slice(js.indexOf('function toggleScheduleSetValue'));
+  assert.equal((handlers.match(/renderSchedule\(\{ keepPosition: true \}\)/g) || []).length, 5);
+  assert.doesNotMatch(handlers, /renderSchedule\(\);/);
+  assert.match(js, /function moveScheduleMonth[\s\S]*?renderSchedule\(\{ scrollToToday:/);
+  // 보던 날짜가 남아 있으면 그 칸 안의 위치까지, 빠졌으면 그다음 날짜(없으면 마지막 날짜)로
+  assert.match(js, /sections\.find\(section => section\.dataset\.scheduleDate >= anchor\.date\) \|\| sections\[sections\.length - 1\]/);
+  assert.match(js, /target\.dataset\.scheduleDate === anchor\.date \? anchor\.offset : 0/);
+}
 console.log('schedule view ok');

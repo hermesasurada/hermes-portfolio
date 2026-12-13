@@ -214,7 +214,16 @@ function syncScheduleControls(events) {
   document.getElementById("scheduleNext").disabled = Boolean(maxDate && currentIndex >= scheduleMonthIndex(maxDate));
 }
 
-function renderSchedule({ scrollToToday = false } = {}) {
+// 지금 목록 맨 위에 걸쳐 보이는 날짜와, 그 날짜 칸이 목록 위 끝에서 떨어진 거리(위로 넘어갔으면 음수)
+function scheduleTopAnchor(body) {
+  const top = body.getBoundingClientRect().top;
+  const section = [...body.querySelectorAll("[data-schedule-date]")].find(item => item.getBoundingClientRect().bottom > top + 1);
+  return section ? { date: section.dataset.scheduleDate, offset: section.getBoundingClientRect().top - top } : null;
+}
+
+// keepPosition(2026-12-13 사용자 지시): 조건(유형·시장·종류·보유·중요도)을 바꿔도 보던 날짜에 머문다 — 예전엔
+// 다시 그릴 때마다 그 달 첫 날로 올라갔다. 보던 날짜가 조건에서 빠지면 그다음 날짜(없으면 마지막 날짜)로 간다.
+function renderSchedule({ scrollToToday = false, keepPosition = false } = {}) {
   const body = document.getElementById("scheduleBody");
   if (!body) return;
   if (!schedulePayload) {
@@ -222,14 +231,25 @@ function renderSchedule({ scrollToToday = false } = {}) {
     return;
   }
   const today = String(schedulePayload.today || todayLocal()).slice(0, 10);
+  const anchor = keepPosition ? scheduleTopAnchor(body) : null;
   const events = visibleScheduleEvents();
   syncScheduleControls(events);
   body.innerHTML = renderScheduleList(events, today);
   body.scrollTop = 0;
+  const sections = [...body.querySelectorAll("[data-schedule-date]")];
+  const scrollToSection = (section, offset = 0) => {
+    body.scrollTop += section.getBoundingClientRect().top - body.getBoundingClientRect().top - offset;
+  };
+  if (anchor && sections.length) {
+    const target = sections.find(section => section.dataset.scheduleDate >= anchor.date) || sections[sections.length - 1];
+    // 같은 날짜가 남아 있으면 그 칸 안에서 보던 위치까지 되살린다
+    scrollToSection(target, target.dataset.scheduleDate === anchor.date ? anchor.offset : 0);
+    return;
+  }
   // 이번 달을 열면 오늘(없으면 다음 일정)로 스크롤 — 지난 날은 위로 올려 보면 된다
   if (scrollToToday) {
-    const target = [...body.querySelectorAll("[data-schedule-date]")].find(section => section.dataset.scheduleDate >= today);
-    if (target) body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const target = sections.find(section => section.dataset.scheduleDate >= today);
+    if (target) scrollToSection(target);
   }
 }
 
@@ -262,13 +282,13 @@ async function openScheduleModal() {
 function toggleScheduleSetValue(set, value, storageKey) {
   if (set.has(value)) set.delete(value); else set.add(value);
   storageSet(storageKey, JSON.stringify([...set]));
-  renderSchedule();
+  renderSchedule({ keepPosition: true });
 }
 
 function toggleScheduleType(value) {
   if (scheduleTypeVisible.has(value)) scheduleTypeVisible.delete(value); else scheduleTypeVisible.add(value);
   storageSet(scheduleStorage.hiddenTypes, JSON.stringify(SCHEDULE_TYPES.map(type => type.key).filter(key => !scheduleTypeVisible.has(key))));
-  renderSchedule();
+  renderSchedule({ keepPosition: true });
 }
 
 function initScheduleModal() {
@@ -286,16 +306,16 @@ function initScheduleModal() {
   document.querySelectorAll("[data-schedule-kind]").forEach(button => button.addEventListener("click", () => {
     scheduleKind = button.dataset.scheduleKind;
     storageSet(scheduleStorage.kind, scheduleKind);
-    renderSchedule();
+    renderSchedule({ keepPosition: true });
   }));
   document.querySelectorAll("[data-schedule-held]").forEach(button => button.addEventListener("click", () => {
     scheduleHeldOnly = !scheduleHeldOnly;
     storageSet(scheduleStorage.heldOnly, scheduleHeldOnly ? "1" : "0");
-    renderSchedule();
+    renderSchedule({ keepPosition: true });
   }));
   document.querySelectorAll("#scheduleImportanceFilter [data-event-importance]").forEach(button => button.addEventListener("click", () => {
     toggleEventImportance(button.dataset.eventImportance);
-    renderSchedule();
+    renderSchedule({ keepPosition: true });
   }));
   document.getElementById("scheduleBody")?.addEventListener("click", event => {
     const ticker = event.target.closest?.("[data-chart-ticker]")?.dataset.chartTicker;
