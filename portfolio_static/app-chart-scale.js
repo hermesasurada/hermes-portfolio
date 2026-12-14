@@ -470,5 +470,25 @@ function chartExtremes(values) {
   ].filter((item, index, items) => index === 0 || item.index !== items[0].index);
 }
 
+// 구간 끌기 요약 상자의 자리(2026-12-14 사용자 지시 — 날짜축 틈의 한 줄은 보기 어렵다).
+// 가로는 고른 구간 가운데(플롯 밖으로 나가면 안쪽으로 당김), 세로는 가격 칸 위쪽이 기본.
+// 위쪽이 가격선(spans: 봉마다 { x, top, bottom })이나 다른 상자(blocked)와 겹치고 아래쪽이 비면 아래로.
+function chartSelectionSummaryPlacement({ x1, x2, boxW, boxH, plot, spans = [], blocked = [] }) {
+  const edge = 6;
+  const gap = 4;
+  const minX = plot.left + edge;
+  const maxX = Math.max(minX, plot.left + plot.width - edge - boxW);
+  const x = Math.min(maxX, Math.max(minX, (x1 + x2) / 2 - boxW / 2));
+  const topY = plot.top + edge;
+  const bottomY = Math.max(topY, plot.top + plot.height - edge - boxH);
+  const under = spans.filter(span => span.x >= x - gap && span.x <= x + boxW + gap
+    && Number.isFinite(span.top) && Number.isFinite(span.bottom));
+  const hits = y => under.some(span => span.top < y + boxH + gap && span.bottom > y - gap)
+    || blocked.some(rect => rect.x < x + boxW + gap && rect.x + rect.width > x - gap
+      && rect.y < y + boxH + gap && rect.y + rect.height > y - gap);
+  const side = !hits(topY) || hits(bottomY) ? "top" : "bottom";
+  return { x, y: side === "top" ? topY : bottomY, width: boxW, height: boxH, side };
+}
+
 // 파일 끝 로드 마커 — 파스 에러·태그 미닫힘 시 이 줄이 실행되지 않아 부트 검사에 걸린다
 (window.__loaded = window.__loaded || new Set()).add("app-chart-scale");

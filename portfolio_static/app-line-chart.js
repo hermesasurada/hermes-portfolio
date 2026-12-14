@@ -1218,6 +1218,8 @@ function bindChartInteractions(points, payload, geometry) {
   const selectionSummary = document.getElementById("chartSelectionSummary");
   const selectionSummaryBox = document.getElementById("chartSelectionSummaryBox");
   const selectionSummaryText = document.getElementById("chartSelectionSummaryText");
+  const selectionSummaryChange = document.getElementById("chartSelectionSummaryChange");
+  const selectionSummaryRange = document.getElementById("chartSelectionSummaryRange");
   let dragStartIndex = null;
   let isDragging = false;
   if (!svg || !hoverLayer || !hoverGroup || !hoverLine || !hoverDot || !tooltip) return;
@@ -1397,6 +1399,8 @@ function bindChartInteractions(points, payload, geometry) {
       || !selectionSummary
       || !selectionSummaryBox
       || !selectionSummaryText
+      || !selectionSummaryChange
+      || !selectionSummaryRange
     ) return;
     const startIndex = Math.min(fromIndex, toIndex);
     const endIndex = Math.max(fromIndex, toIndex);
@@ -1423,25 +1427,60 @@ function bindChartInteractions(points, payload, geometry) {
     });
     selectionSummary.classList.remove("hidden", "up", "down", "flat");
     selectionSummary.classList.add(cls);
-    selectionSummaryText.textContent = [
+    selectionSummaryChange.textContent =
+      `${arrow} ${pctFmt.format(Math.abs(changePct))}% (${signedChartMoney(change, payload.currency, payload.ticker)})`;
+    selectionSummaryRange.textContent = [
       `${shortDateText(start.date)}–${shortDateText(end.date)}`,
       `${chartMoney(startPrice, payload.currency, payload.ticker)} → ${chartMoney(endPrice, payload.currency, payload.ticker)}`,
-      `${arrow} ${pctFmt.format(Math.abs(changePct))}% (${signedChartMoney(change, payload.currency, payload.ticker)})`,
     ].join(" · ");
 
-    const inset = geometry.pad.left + 8;
-    const rightEdge = geometry.pad.left + geometry.plotW - 8;
-    let summaryX = geometry.pad.left + geometry.plotW / 2;
-    selectionSummaryText.setAttribute("x", summaryX.toFixed(2));
+    // 상자는 고른 구간 바로 위(가격 칸 안)에 띄운다. 그 자리에 가격선이나 '선택 기간' 상자가 있으면 아래로.
+    const padX = 12;
+    const padY = 7;
+    const setSummaryX = x => [selectionSummaryChange, selectionSummaryRange]
+      .forEach(span => span.setAttribute("x", x.toFixed(2)));
+    setSummaryX(0);
+    selectionSummaryText.setAttribute("y", "0");
     let textBox = selectionSummaryText.getBBox();
-    if (textBox.x < inset) summaryX += inset - textBox.x;
-    if (textBox.x + textBox.width > rightEdge) summaryX -= textBox.x + textBox.width - rightEdge;
-    selectionSummaryText.setAttribute("x", summaryX.toFixed(2));
-    textBox = selectionSummaryText.getBBox();
-    selectionSummaryBox.setAttribute("x", (textBox.x - 10).toFixed(2));
-    selectionSummaryBox.setAttribute("y", (textBox.y - 5).toFixed(2));
-    selectionSummaryBox.setAttribute("width", (textBox.width + 20).toFixed(2));
-    selectionSummaryBox.setAttribute("height", (textBox.height + 10).toFixed(2));
+    const place = chartSelectionSummaryPlacement({
+      x1,
+      x2,
+      boxW: textBox.width + padX * 2,
+      boxH: textBox.height + padY * 2,
+      plot: { left: geometry.pad.left, top: geometry.pad.top, width: geometry.plotW, height: geometry.plotH },
+      spans: points.map((point, index) => selectionPriceSpan(point, index)),
+      blocked: selectionBlockedRects(),
+    });
+    setSummaryX(place.x + place.width / 2);
+    selectionSummaryText.setAttribute("y", (place.y + padY - textBox.y).toFixed(2));
+    selectionSummaryBox.setAttribute("x", place.x.toFixed(2));
+    selectionSummaryBox.setAttribute("y", place.y.toFixed(2));
+    selectionSummaryBox.setAttribute("width", place.width.toFixed(2));
+    selectionSummaryBox.setAttribute("height", place.height.toFixed(2));
+  }
+
+  // 그 봉이 가격 칸에서 차지하는 세로 범위: 캔들은 고가~저가, 선은 종가 한 점.
+  function selectionPriceSpan(point, index) {
+    const candle = chartType === "candle" && chartPointHasCandle(point);
+    const high = candle ? Number(point.high) : Number(point.close);
+    const low = candle ? Number(point.low) : Number(point.close);
+    return { x: geometry.xFor(index), top: geometry.yFor(high), bottom: geometry.yFor(low) };
+  }
+
+  // 요약 상자가 가리면 안 되는 것들의 지금 자리(viewBox 단위): 끌어 옮기는 '선택 기간' 상자, 고점·저점 표시.
+  function selectionBlockedRects() {
+    const frame = svg.getBoundingClientRect();
+    if (!frame.width) return [];
+    const scale = geometry.width / frame.width;
+    return [...svg.querySelectorAll("#chartMetricDrag, .chart-extreme")]
+      .map(node => node.getBoundingClientRect())
+      .filter(box => box.width && box.height)
+      .map(box => ({
+        x: (box.left - frame.left) * scale,
+        y: (box.top - frame.top) * scale,
+        width: box.width * scale,
+        height: box.height * scale,
+      }));
   }
 
   const suppressTouchHover = bindChartLongPress(hoverLayer, showPoint,
@@ -1631,15 +1670,13 @@ function renderLineChart(payload) {
   const canvasEl = document.getElementById("chartCanvas");
   const pxToView = width / Math.max(1, canvasEl?.clientWidth || width);
   const dataHeadroom = Math.ceil(headroomPx * pxToView);
-  // RSI 아래·날짜축 위의 차트 내부 스트립을 드래그 구간 요약에 사용한다.
-  const pad = { top: 12, right: 58, bottom: compactChart ? 54 : 44, left: 14 };
+  const pad = { top: 12, right: 58, bottom: 22, left: 14 };
   const plotW = width - pad.left - pad.right;
   const rsiGap = compactChart ? 24 : 18;
   const rsiH = compactChart ? 126 : 67;   // RSI 칸 — 2026-10-10 사용자 지시로 70%(180·96 → 126·67), 남는 높이는 가격 칸으로
   const plotH = height - pad.top - pad.bottom - rsiGap - rsiH;
   const rsiTop = pad.top + plotH + rsiGap;
   const rsiBottom = rsiTop + rsiH;
-  const selectionSummaryY = compactChart ? height - 32 : height - 27;
   const range = max - min || Math.max(1, Math.abs(max));
   const logMax = useLog ? Math.log10(max) : 0;
   const logSpan = useLog ? ((Math.log10(max) - Math.log10(min)) || 1) : 1;
@@ -1974,7 +2011,7 @@ function renderLineChart(payload) {
       </g>
       <g id="chartSelectionSummary" class="chart-selection-summary hidden" aria-live="polite">
         <rect id="chartSelectionSummaryBox" class="chart-selection-summary-box" x="0" y="0" width="0" height="0" rx="6"></rect>
-        <text id="chartSelectionSummaryText" class="chart-selection-summary-text" x="${(pad.left + plotW / 2).toFixed(2)}" y="${selectionSummaryY}" text-anchor="middle"></text>
+        <text id="chartSelectionSummaryText" class="chart-selection-summary-text" x="0" y="0" text-anchor="middle"><tspan id="chartSelectionSummaryChange" class="chart-selection-summary-change" x="0"></tspan><tspan id="chartSelectionSummaryRange" class="chart-selection-summary-range" x="0" dy="1.6em"></tspan></text>
       </g>
     </svg>
     ${renderChartCompareControls()}

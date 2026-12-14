@@ -3850,23 +3850,35 @@ tr:hover .fav-star,
   pointer-events: none;
 }
 .chart-selection-summary-box {
-  fill: color-mix(in srgb, var(--chart-tooltip-bg) 90%, transparent);
+  fill: color-mix(in srgb, var(--chart-tooltip-bg) 96%, transparent);
   stroke: color-mix(in srgb, var(--chart-axis) 62%, transparent);
   stroke-width: 1;
   filter: var(--chart-shadow);
 }
+.chart-selection-summary.up .chart-selection-summary-box { stroke: color-mix(in srgb, var(--up) 55%, transparent); }
+.chart-selection-summary.down .chart-selection-summary-box { stroke: color-mix(in srgb, var(--down) 55%, transparent); }
 .chart-selection-summary-text {
-  fill: var(--chart-ink);
-  font-size: 11.5px;
-  font-weight: 700;
+  font-family: var(--chart-num-font);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.chart-selection-summary.up .chart-selection-summary-text { fill: var(--up); }
-.chart-selection-summary.down .chart-selection-summary-text { fill: var(--down); }
-.chart-selection-summary.flat .chart-selection-summary-text { fill: var(--muted); }
+/* 첫 줄 = 등락(크게, 방향색), 둘째 줄 = 기간·가격(작게, 본문색) */
+.chart-selection-summary-change {
+  fill: var(--chart-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+.chart-selection-summary-range {
+  fill: var(--chart-ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+.chart-selection-summary.up .chart-selection-summary-change { fill: var(--up); }
+.chart-selection-summary.down .chart-selection-summary-change { fill: var(--down); }
+.chart-selection-summary.flat .chart-selection-summary-change { fill: var(--muted); }
 @media (max-width: 980px) {
-  .chart-selection-summary-text { font-size: 15px; }
+  .chart-selection-summary-change { font-size: 20px; }
+  .chart-selection-summary-range { font-size: 15px; }
 }
 /* 모바일 길게 누르기(십자선)가 축·라벨 글자 선택과 iOS 확대·메뉴로 새지 않게(2026-11-08 사용자 지시).
    비교 검색 입력칸이 같은 상자에 있어 상자 전체가 아니라 SVG에만 건다. */
