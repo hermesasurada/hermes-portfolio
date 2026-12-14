@@ -87,6 +87,9 @@ CAPITAL_GAIN_DISTRIBUTION_OVERRIDES = {
     ("TSLL", "2024-12-12"),
     ("TSLL", "2025-12-10"),
 }
+# 월배당 완결연도 최소 지급건수 — 연말 배당락 이동·결측 1~2회(10~11회)는 온전한 연도로
+# 인정하되, 연중 신규 상장 첫해(1~9회)가 완결연도로 잡혀 연환산·성장률을 왜곡하는 것을 막는다.
+MONTHLY_COMPLETE_YEAR_MIN_PAYMENTS = 10
 
 
 
@@ -1047,7 +1050,12 @@ def load_dividend_history(ticker: str) -> dict:
         payment_counts, active_year, frequency
     )
     complete_years = (
-        {year for year, total in totals.items() if year < active_year and total > 0}
+        {
+            year for year, total in totals.items()
+            if year < active_year
+            and total > 0
+            and payment_counts.get(year, 0) >= MONTHLY_COMPLETE_YEAR_MIN_PAYMENTS
+        }
         if monthly_distribution
         else {
             year for year, count in payment_counts.items()
@@ -1061,11 +1069,16 @@ def load_dividend_history(ticker: str) -> dict:
     rolling_monthly_growth = (
         _rolling_monthly_growth(regular_events) if monthly_distribution else None
     )
-    current_estimate = (
-        _monthly_annual_estimate(totals, active_year, rolling_monthly_growth)
-        if monthly_distribution
-        else _current_year_estimate(regular_events, frequency, active_year)
-    )
+    if monthly_distribution:
+        current_estimate = (
+            _monthly_annual_estimate(totals, active_year, rolling_monthly_growth)
+            if active_year - 1 in complete_years
+            else None
+        )
+        if current_estimate is None:
+            current_estimate = _current_year_estimate(regular_events, frequency, active_year)
+    else:
+        current_estimate = _current_year_estimate(regular_events, frequency, active_year)
 
     return {
         "ticker": ticker_row["ticker"],

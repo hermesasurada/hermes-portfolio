@@ -95,14 +95,18 @@ def _feed_changed_tickers(conn, feed: dict[str, list[dict]], tickers: list[str])
     return changed
 
 
-def refresh_dividend_events(tickers: list[str]) -> None:
+def refresh_dividend_events(tickers: list[str], *, use_feed: bool = True) -> None:
     clean_tickers = sorted({ticker.strip().upper() for ticker in tickers if ticker and ticker.strip()})
     if not clean_tickers:
         return
     now = _now_text()
     # 미국(Polygon) 종목은 선언 피드로 매일 전 종목을 확인하고, 종목별 수집은 바뀐 종목과 그날 차례인 종목만 한다
     # (dividend_sources의 POLYGON_FEED_DAYS 설명). 피드를 못 받으면 예전처럼 전 종목을 종목별로 받는다.
-    polygon_tickers = [ticker for ticker in clean_tickers if _polygon_candidate(ticker)] if _polygon_api_key() else []
+    polygon_tickers = (
+        [ticker for ticker in clean_tickers if _polygon_candidate(ticker)]
+        if use_feed and _polygon_api_key()
+        else []
+    )
     feed: dict[str, list[dict]] | None = None
     if polygon_tickers:
         try:

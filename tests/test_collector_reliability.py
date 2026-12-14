@@ -127,12 +127,17 @@ class KindCacheGuardTests(unittest.TestCase):
 
 
 class HydrationOrderTests(unittest.TestCase):
-    def test_splits_run_before_price_save_and_technicals(self):
+    def test_splits_and_dividends_run_before_technicals_and_fundamentals(self):
         order: list[str] = []
+        div_calls: list[tuple[list[str], bool]] = []
 
         def fake_splits(tickers, force=False):
             order.append("splits")
             return {tickers[0]: 1}
+
+        def fake_dividends(tickers, *, use_feed=True):
+            order.append("dividends")
+            div_calls.append((list(tickers), use_feed))
 
         def fake_history(category, ticker, period="10y"):
             order.append("history")
@@ -146,19 +151,49 @@ class HydrationOrderTests(unittest.TestCase):
             order.append("technicals")
             return 1
 
+        def fake_fundamentals(conn, tickers):
+            order.append("fundamentals")
+            return {}
+
+        def fake_growth(tickers):
+            order.append("dividend_growth")
+            return 1
+
         with mock.patch.object(hydration, "refresh_stock_splits", side_effect=fake_splits), \
+             mock.patch.object(hydration, "refresh_dividend_events", side_effect=fake_dividends), \
              mock.patch.object(hydration, "fetch_history_rows", side_effect=fake_history), \
              mock.patch.object(hydration, "save_daily_prices", side_effect=fake_save), \
              mock.patch.object(hydration, "refresh_technical_stats_cache", side_effect=fake_technicals), \
-             mock.patch.object(hydration, "fetch_fundamentals", return_value={}), \
+             mock.patch.object(hydration, "fetch_fundamentals", side_effect=fake_fundamentals), \
+             mock.patch.object(hydration, "refresh_dividend_growth_cache", side_effect=fake_growth), \
              mock.patch.object(hydration, "fetch_yahoo_earnings_date", return_value=None), \
              mock.patch.object(hydration, "update_earnings_dates", return_value=1), \
              mock.patch.object(hydration, "cache_logo", return_value=None):
             res = hydration.hydrate_ticker("NVDA")
 
-        self.assertEqual(order, ["splits", "history", "save_prices", "technicals"])
+        self.assertEqual(
+            order,
+            ["splits", "dividends", "history", "save_prices", "technicals", "fundamentals", "dividend_growth"],
+        )
+        self.assertEqual(div_calls, [(["NVDA"], False)])
+        self.assertTrue(res["dividends"])
+        self.assertEqual(res["dividend_growth"], 1)
         self.assertEqual(res["stock_splits"], 1)
         self.assertEqual(res["history_rows"], 1)
+
+    def test_non_equity_categories_skip_dividend_hydration(self):
+        with mock.patch.object(hydration, "refresh_stock_splits", return_value={}), \
+             mock.patch.object(hydration, "refresh_dividend_events") as mock_div, \
+             mock.patch.object(hydration, "refresh_dividend_growth_cache") as mock_growth, \
+             mock.patch.object(hydration, "fetch_history_rows", return_value=[]), \
+             mock.patch.object(hydration, "fetch_fundamentals", return_value={}), \
+             mock.patch.object(hydration, "update_earnings_dates", return_value=1), \
+             mock.patch.object(hydration, "cache_logo", return_value=None):
+            res = hydration.hydrate_ticker("BTC")
+
+        mock_div.assert_not_called()
+        mock_growth.assert_not_called()
+        self.assertFalse(res["dividends"])
 
 
 class YahooQuoteBatchChunkingTests(unittest.TestCase):

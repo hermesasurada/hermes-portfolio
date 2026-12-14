@@ -786,6 +786,85 @@ def test_monthly_dividend_growth_compares_four_calendar_month_sums():
     assert abs(estimate - 3.78 * 1.18 / 1.26) < 1e-9
 
 
+def test_monthly_etf_partial_first_year_uses_current_year_run_rate():
+    """상장 첫해(3개월 지급) 월배당 ETF는 전년 부분합(109원)으로 폴백하거나
+    그것을 기준으로 성장률을 과장하지 않고 올해 12개월 연환산치를 쓴다(0091C0.KS 사례)."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE tickers (ticker TEXT, name TEXT, currency TEXT)")
+    conn.execute(
+        """
+        CREATE TABLE dividend_events (
+            ticker TEXT,
+            ex_date TEXT,
+            record_date TEXT,
+            pay_date TEXT,
+            declaration_date TEXT,
+            amount REAL,
+            currency TEXT,
+            source TEXT
+        )
+        """
+    )
+    conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)")
+    conn.execute("INSERT INTO tickers VALUES ('0091C0.KS', 'KODEX 미국10년국채액티브(H)', 'KRW')")
+    events_2025 = [
+        ("0091C0.KS", "2025-10-14", "2025-10-15", "2025-10-17", None, 48.0, "KRW", "kr-history"),
+        ("0091C0.KS", "2025-11-13", "2025-11-14", "2025-11-18", None, 31.0, "KRW", "kr-history"),
+        ("0091C0.KS", "2025-12-12", "2025-12-15", "2025-12-17", None, 30.0, "KRW", "kr-history"),
+    ]
+    events_2026 = [
+        ("0091C0.KS", f"2026-{m:02d}-14", f"2026-{m:02d}-15", f"2026-{m:02d}-17", None, 33.0, "KRW", "kind")
+        for m in range(1, 13)
+    ]
+    conn.executemany("INSERT INTO dividend_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", events_2025 + events_2026)
+
+    # 전년 6개월 지급 + 올해 10개월 지급(4개월 rolling_monthly_growth는 성립하지만 전년 합계는 반년치)
+    conn.execute("INSERT INTO tickers VALUES ('0099A0.KS', 'KODEX 신규월배당', 'KRW')")
+    partial_6m = [
+        ("0099A0.KS", f"2025-{m:02d}-14", f"2025-{m:02d}-15", f"2025-{m:02d}-17", None, 100.0, "KRW", "kind")
+        for m in range(7, 13)
+    ]
+    partial_10m = [
+        ("0099A0.KS", f"2026-{m:02d}-14", f"2026-{m:02d}-15", f"2026-{m:02d}-17", None, 110.0, "KRW", "kind")
+        for m in range(1, 11)
+    ]
+    conn.executemany("INSERT INTO dividend_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", partial_6m + partial_10m)
+
+    @contextmanager
+    def fake_connect():
+        yield conn
+
+    original_connect = dividend_history_module.connect
+    original_today = dividend_history_module._today
+    original_history_start = dividend_history_module.dividend_history_start
+    try:
+        dividend_history_module.connect = fake_connect
+        dividend_history_module._today = lambda: date(2026, 12, 14)
+        dividend_history_module.dividend_history_start = lambda: date(2016, 1, 1)
+
+        p1 = dividend_history_module.load_dividend_history("0091C0.KS")
+        rows1 = {row["year"]: row for row in p1["rows"]}
+        assert rows1[2025]["complete"] is False
+        assert abs(p1["summary"]["annualized_run_rate"] - 396.0) < 1e-9
+        assert rows1[2026]["growth_pct"] is None
+        assert p1["summary"]["latest_growth_pct"] is None
+
+        p2 = dividend_history_module.load_dividend_history("0099A0.KS")
+        rows2 = {row["year"]: row for row in p2["rows"]}
+        assert rows2[2025]["complete"] is False
+        # 전년 6개월 합(600)을 스케일한 660이 아니라 올해 10개월+2개월 추정(1320)이어야 한다.
+        assert abs(p2["summary"]["annualized_run_rate"] - 1320.0) < 1e-9
+        # 같은 4개월(7~10월) 전년비 +10%는 그대로 유효하다.
+        assert p2["summary"]["rolling_monthly_growth"] is not None
+        assert abs(p2["summary"]["latest_growth_pct"] - 10.0) < 1e-9
+    finally:
+        dividend_history_module.connect = original_connect
+        dividend_history_module._today = original_today
+        dividend_history_module.dividend_history_start = original_history_start
+        conn.close()
+
+
 def test_dividend_network_fetch_runs_outside_db_transaction():
     active_connections = 0
     stored_tickers = []
