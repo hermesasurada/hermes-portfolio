@@ -4,6 +4,8 @@
   작년 비교는 한국식 '소액 분기 + 대액 기말'에서 기말 회차가 매년 증액으로 잡히는 것을 막는다.
 - expected: 아직 공시 전인 다음 회차(추정 행)인데 작년 같은 분기에 증액했고, 그 뒤로 증액이
   없었다(연 1회 인상 주기) → 주황 굵게. 금액은 최근 배당을 그대로 쓴 추정이라 실제는 더 클 수 있다.
+- planned: 회사가 인상 계획을 미리 밝힌 회차(추정 행의 `plan`, 2026-12-15) → 같은 주황 굵게, 금액은 계획 금액.
+  계획이 적용되는 첫 추정 회차 하나에만 달고, 그 종목에는 expected를 따로 달지 않는다.
 
 비교는 분할보정·특별배당 제외·중복 병합을 거친 정기 회차 시계열로 한다(배당이력 팝업과 같은 규칙).
 대상은 분기배당(최근 400일 3회 이상 + 회차 간격 중앙값 60~120일) 개별 기업만 — ETF·레버리지 상품
@@ -182,6 +184,16 @@ def annotate_raise_markers(
             if info:
                 event["raise_marker"] = {"kind": "confirmed", **info}
         if (today - series[-1]["date"]).days > ACTIVE_PAYER_DAYS:
+            continue
+        planned = next((event for event in ticker_events if _is_estimated(event) and event.get("plan")), None)
+        if planned is not None:
+            plan = planned["plan"]
+            previous, amount = positive_float(plan.get("previous_amount")), positive_float(planned.get("amount"))
+            if previous and amount and amount > previous * (1 + tolerance):
+                planned["raise_marker"] = {
+                    "kind": "planned", "pct": round((amount / previous - 1) * 100, 2),
+                    "previous_amount": previous, "announced_date": plan.get("announced_date"),
+                }
             continue
         upcoming = next(
             (event for event in ticker_events

@@ -98,6 +98,22 @@ class ExpectedRaiseTests(unittest.TestCase):
         self.assertEqual(rows[0]["raise_marker"]["raised_date"], "2025-12-22")
         self.assertNotIn("raise_marker", rows[1])   # 다음 회차 하나만
 
+    def test_company_announced_plan_marks_first_planned_quarter(self):
+        # WM식(2026-12-15): 회사가 내년 분기 금액을 미리 밝혔다 — 마지막 회차 지급 전이어도 표시하고, 금액은 계획 금액
+        s = series(("2025-12-05", 0.825), ("2026-03-13", 0.945), ("2026-06-05", 0.945),
+                   ("2026-09-11", 0.945), ("2026-12-04", 0.945))
+        s[-1]["pay_date"] = date(2026, 12, 18)
+        plan = {"previous_amount": 0.945, "announced_date": "2026-12-14", "source": "wm", "ref": "204786"}
+        rows = [{**event("WM", "2027-03-13", "estimated-history"), "amount": 1.0325, "plan": plan},
+                {**event("WM", "2027-06-05", "estimated-history"), "amount": 1.0325, "plan": plan}]
+        annotate_raise_markers(rows, {"WM": s}, date(2026, 12, 15), {"WM"})
+        marker = rows[0]["raise_marker"]
+        self.assertEqual((marker["kind"], marker["pct"], marker["announced_date"]), ("planned", 9.26, "2026-12-14"))
+        self.assertNotIn("raise_marker", rows[1])                                     # 첫 계획 회차 하나만
+        flat = [{**event("WM", "2027-03-13", "estimated-history"), "amount": 0.945, "plan": plan}]
+        annotate_raise_markers(flat, {"WM": s}, date(2026, 12, 15), {"WM"})
+        self.assertNotIn("raise_marker", flat[0])                                     # 인상이 아니면 표시 없음
+
     def test_not_expected_until_last_declared_dividend_is_paid(self):
         # LLY식: 2026-11-13 배당락·12-10 지급 회차가 아직 지급 전이면 다음 회차(2월) 주황 표시 안 함
         s = series(("2025-08-15", 1.5), ("2025-11-14", 1.5), ("2026-02-13", 1.73),

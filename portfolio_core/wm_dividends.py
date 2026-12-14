@@ -13,6 +13,13 @@ T+1 결제 전환 뒤 배당락일 = 기준일이다(Polygon 값도 그렇다 �
 본문에 'ex-dividend date'가 따로 있으면 그것을 쓴다. 선언일은 기사 게시일(published_date, 없으면 발견일).
 wm DB는 읽기 전용으로만 연다. 고르기·보관은 wm `wm_dividends.py`가 한다.
 
+**배당 인상 계획**(2026-12-15 사용자 지시 'wm 204786 이것도 포트폴리오 반영' — WM 'Planned 9.3% Dividend Increase'):
+이사회가 내년 분기 배당 금액과 첫 지급 달만 밝히고 회차별 선언은 따로 하는 공시는 지급일·기준일이 없어 위 기준으로는
+버려진다. 날짜를 지어 배당 이벤트로 넣지 않고 `dividend_plans`(종목·적용 시작 달·회차 금액)에 남긴다(`import_plans`).
+배당 탭·일정의 **추정 행**만 이 금액을 쓰고(`dividend_schedule.estimated_events`), 적용 달 이후의 실제 배당이 수집되면
+계획은 더 읽히지 않는다. 문장 꼴은 'planned quarterly dividend (rate) of $X per share' + 'first … dividend to be paid in
+<Month> <Year>' 둘 다 있어야 한다.
+
   python3 -m portfolio_core.wm_dividends [--days 7] [--dry-run]
 """
 from __future__ import annotations
@@ -25,7 +32,10 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .sa_dividends import _DATE, _parse_date, import_provisional_rows
+from .db import connect, ensure_dividend_tables
+from .dividend_sources import _now_text
+from .sa_dividends import _DATE, _MONTHS, _parse_date, import_provisional_rows
+from .tickers import ticker_currency
 
 WM_DB_PATH = Path(os.environ.get(
     "WM_DB", Path.home() / "projects" / "website-monitor" / "data" / "website_monitor_v2.db"))
@@ -84,6 +94,70 @@ def parse_release(title: str, body: str, article_day: date) -> dict | None:
     return None
 
 
+_PLAN_AMOUNT_RE = re.compile(
+    r"\bplanned\s+quarterly\s+(?:cash\s+)?dividend(?:\s+rate)?\s+of\s+(?<![A-Za-z])\$\s?(\d+(?:\.\d+)?)\s*per\s+(?:common\s+)?share\b",
+    re.I)
+_PLAN_START_RE = re.compile(
+    r"\bfirst\s+(?:increased\s+)?(?:quarterly\s+)?dividend\b[^.]{0,80}?\bpaid\s+in\s+([A-Z][a-z]{2,8})\.?\s+(20\d{2})\b")
+
+
+def parse_plan(title: str, body: str, article_day: date) -> dict | None:
+    """배당 인상 계획 보도자료 → {amount(회차당), effective_from('YYYY-MM-01'), announced_date}. 못 읽으면 None.
+    제목에 'planned'가 있고 본문에 분기 금액과 첫 지급 달이 모두 있어야 한다. 첫 지급 달은 공시일 뒤 1년 안이어야 한다."""
+    if not re.search(r"\bplanned\b", title or "", re.I) or not _DIVIDEND_WORD_RE.search(title or ""):
+        return None
+    text = re.sub(r"\s+", " ", body or "")
+    amount_m, start_m = _PLAN_AMOUNT_RE.search(text), _PLAN_START_RE.search(text)
+    if not (amount_m and start_m):
+        return None
+    month = _MONTHS.get(start_m.group(1)[:3].lower())
+    amount = float(amount_m.group(1))
+    if not month or amount <= 0:
+        return None
+    start = date(int(start_m.group(2)), month, 1)
+    if not (article_day.replace(day=1) <= start <= article_day + timedelta(days=366)):
+        return None
+    return {"amount": amount, "effective_from": start.isoformat(), "announced_date": article_day.isoformat()}
+
+
+def import_plans(days: int = 7, dry_run: bool = False) -> list[str]:
+    """최근 N일 wm 배당 인상 계획을 `dividend_plans`에 넣는다(수집 종목·USD만). 돌려주는 값은 새로 넣거나 고친 계획 표시."""
+    out: list[str] = []
+    rows = _wm_rows(days)
+    if not rows:
+        return out
+    with connect() as conn:
+        ensure_dividend_tables(conn)
+        tracked = {r[0] for r in conn.execute("SELECT ticker FROM tickers")}
+        for row in rows:
+            ticker = str(row["ticker"] or "").strip().upper()
+            if ticker not in tracked or ticker_currency(ticker) != "USD":
+                continue
+            try:
+                plan = parse_plan(row["title"], row["body"], _article_day(row))
+            except (TypeError, ValueError):
+                plan = None
+            if not plan:
+                continue
+            old = conn.execute("SELECT amount, ref FROM dividend_plans WHERE ticker = ? AND effective_from = ?",
+                               (ticker, plan["effective_from"])).fetchone()
+            if old and abs(float(old["amount"]) - plan["amount"]) < 1e-9 and str(old["ref"]) == str(row["id"]):
+                continue
+            out.append(f"{ticker} {plan['effective_from'][:7]}부터 ${plan['amount']} (wm #{row['id']})")
+            if dry_run:
+                continue
+            conn.execute(
+                "INSERT INTO dividend_plans (ticker, effective_from, amount, currency, announced_date, source, ref, fetched_at) "
+                "VALUES (?, ?, ?, 'USD', ?, ?, ?, ?) "
+                "ON CONFLICT(ticker, effective_from) DO UPDATE SET amount = excluded.amount, "
+                "announced_date = excluded.announced_date, source = excluded.source, ref = excluded.ref, "
+                "fetched_at = excluded.fetched_at",
+                (ticker, plan["effective_from"], plan["amount"], plan["announced_date"], SOURCE, str(row["id"]), _now_text()),
+            )
+        conn.commit()
+    return out
+
+
 def _wm_rows(days: int) -> list[sqlite3.Row]:
     if not WM_DB_PATH.is_file():
         return []
@@ -109,7 +183,14 @@ def _article_day(row: sqlite3.Row) -> date:
 
 
 def import_recent(days: int = 7, dry_run: bool = False) -> dict:
-    """최근 N일 wm 배당 공시를 임시 배당 이벤트로 넣는다. 다른 출처 행이 있는 배당은 건드리지 않는다."""
+    """최근 N일 wm 배당 공시를 임시 배당 이벤트로 넣는다. 다른 출처 행이 있는 배당은 건드리지 않는다.
+    날짜 없는 인상 계획은 `dividend_plans`로(`import_plans`) — 결과의 `plans`."""
+    stats = _import_events(days, dry_run)
+    stats["plans"] = import_plans(days, dry_run)
+    return stats
+
+
+def _import_events(days: int, dry_run: bool) -> dict:
     return import_provisional_rows(
         SOURCE,
         _wm_rows(days),

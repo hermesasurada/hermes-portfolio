@@ -279,7 +279,7 @@ function dividendRaisePctText(value) {
 }
 function dividendRaiseClass(marker) {
   if (marker?.kind === "confirmed") return "dividend-raise-confirmed";
-  if (marker?.kind === "expected") return "dividend-raise-expected";
+  if (marker?.kind === "expected" || marker?.kind === "planned") return "dividend-raise-expected";
   return "";
 }
 function dividendRaiseTitle(marker) {
@@ -291,6 +291,11 @@ function dividendRaiseTitle(marker) {
   if (marker?.kind === "expected") {
     const raised = String(marker.raised_date || "").slice(0, 7).replace("-", ".");
     return `다음 회차 증액 예상 — 작년 같은 분기(${raised})에 ${dividendRaisePctText(marker.pct)} 증액, 아직 공시 전`;
+  }
+  // 회사가 인상 계획을 미리 밝힌 회차(2026-12-15, WM) — 금액은 계획 금액, 날짜는 작년 일정으로 추정
+  if (marker?.kind === "planned") {
+    const announced = String(marker.announced_date || "").slice(0, 7).replace("-", ".");
+    return `배당 인상 계획 — 회사 발표(${announced}), 직전 회차 대비 ${dividendRaisePctText(marker.pct)} · 회차별 선언 전이라 날짜는 추정`;
   }
   return "";
 }

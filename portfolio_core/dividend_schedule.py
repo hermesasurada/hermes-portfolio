@@ -140,7 +140,32 @@ def apply_monthly_kr_pay_date(candidate: dict, monthly_tickers: set[str]) -> Non
 ESTIMATE_DEDUP_WINDOW_DAYS = 45   # 확정 배당과 ±45일 내 추정은 같은 분기로 보고 제외
 
 
-def estimated_events(history_rows, start: date, end: date, actual_rows) -> list[dict]:
+def load_dividend_plans(conn, tickers=None) -> dict[str, list[dict]]:
+    """회사가 밝힌 배당 인상 계획(`dividend_plans`, wm 보도자료) → 종목별 목록(적용 시작 달 순). 표가 없으면 빈 사전."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dividend_plans'").fetchone():
+        return {}
+    wanted = {str(t) for t in tickers} if tickers is not None else None
+    plans: dict[str, list[dict]] = {}
+    for row in conn.execute(
+        "SELECT ticker, effective_from, amount, announced_date, source, ref FROM dividend_plans ORDER BY ticker, effective_from"
+    ):
+        if wanted is None or row["ticker"] in wanted:
+            plans.setdefault(row["ticker"], []).append(dict(row))
+    return plans
+
+
+def _planned_amount(plans: list[dict] | None, pay_date: date, latest_date: date) -> dict | None:
+    """추정 지급일에 적용할 계획 — 적용 시작 달이 지급일 이전이고, 그 달 이후의 실제 배당이 아직 없는 것 중 가장 늦은 것.
+    실제 배당이 적용 달 이후로 들어오면 그 금액이 '최근 배당'이라 계획을 더 읽지 않는다."""
+    best = None
+    for plan in plans or ():
+        effective = parse_date(plan.get("effective_from"))
+        if effective and latest_date < effective <= pay_date and float_value(plan.get("amount")) is not None:
+            best = plan
+    return best
+
+
+def estimated_events(history_rows, start: date, end: date, actual_rows, plans: dict | None = None) -> list[dict]:
     # 확정 이벤트의 실제 날짜 목록(종목별). 추정 지급일이 확정분과 ±45일 내면
     # 같은 분기 배당으로 보고 추정을 만들지 않는다(연도별로 지급월이 6월↔7월처럼
     # 경계를 넘나드는 경우까지 잡기 위해 월 단위가 아닌 날짜 근접으로 판정).
@@ -187,11 +212,21 @@ def estimated_events(history_rows, start: date, end: date, actual_rows) -> list[
         latest = latest_amount_by_ticker.get(event["ticker"])
         if latest is None:
             continue
-        _, amount, currency = latest
+        latest_date, amount, currency = latest
         seen.add(key)
         historical_ex_date = parse_date(event.get("ex_date"))
+        # 회사가 밝힌 인상 계획이 있으면 최근 배당 대신 그 금액(2026-12-15, WM 2027년 분기 $1.0325) — 날짜는 여전히 추정이다.
+        plan = _planned_amount((plans or {}).get(event["ticker"]), estimated_pay_date, latest_date)
+        planned = (
+            {"plan": {"previous_amount": amount, "announced_date": plan.get("announced_date"),
+                      "source": plan.get("source"), "ref": plan.get("ref")}}
+            if plan else {}
+        )
+        if plan:
+            amount = float(plan["amount"])
         estimates.append(
             {
+                **planned,
                 "ticker": event["ticker"],
                 "ex_date": add_one_year(historical_ex_date).isoformat() if historical_ex_date else None,
                 "pay_date": estimated_pay_date.isoformat(),
@@ -244,13 +279,13 @@ def _month_slot(slots: list[dict], candidate: dict) -> dict | None:
     return min(open_slots, key=distance)
 
 
-def consolidated_dividend_events(event_rows, history_rows) -> list[dict]:
+def consolidated_dividend_events(event_rows, history_rows, plans: dict | None = None) -> list[dict]:
     start = today() - timedelta(days=DIVIDEND_LOOKBACK_DAYS)
     end = today() + timedelta(days=DIVIDEND_LOOKAHEAD_DAYS)
     grouped: dict[tuple[str, int, int], list[dict]] = {}
     monthly_tickers = monthly_distribution_tickers(history_rows)
     actual_events = _distinct_actual_events(event_rows)
-    for event in [*actual_events, *estimated_events(history_rows, start, end, event_rows)]:
+    for event in [*actual_events, *estimated_events(history_rows, start, end, event_rows, plans)]:
         candidate = dict(event)
         apply_jp_pay_date(candidate)
         candidate_amount = float_value(candidate.get("amount"))

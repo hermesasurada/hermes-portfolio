@@ -61,6 +61,32 @@ class ParseTests(unittest.TestCase):
             "GM releases results; declares quarterly dividend", "The earnings press release is available here.", D))
 
 
+WM_PLAN = ("WM (NYSE: WM) today announced that its Board of Directors has approved a planned 9.3% increase in the annual "
+           "dividend rate to $4.13 per share for 2027, an increase of $0.35 per share. The planned quarterly dividend rate "
+           "of $1.0325 per share, up from $0.945 per share in 2026, marks the twenty-fourth consecutive year of dividend "
+           "increases. The Board also authorized up to $3 billion in share repurchases. WM expects the first increased "
+           "dividend to be paid in March 2027 , but each future dividend remains subject to declaration by WM's Board.")
+WM_TITLE = "WM Announces Planned 9.3% Dividend Increase and $3 Billion Share Repurchase Authorization"
+
+
+class PlanParseTests(unittest.TestCase):
+    """날짜 없는 인상 계획(2026-12-15 사용자 지시 'wm 204786 이것도 포트폴리오 반영')."""
+
+    def test_planned_increase_gives_quarterly_amount_and_first_month(self):
+        day = date(2026, 12, 14)
+        self.assertIsNone(wm_dividends.parse_release(WM_TITLE, WM_PLAN, day))            # 지급일·기준일이 없다
+        self.assertEqual(wm_dividends.parse_plan(WM_TITLE, WM_PLAN, day),
+                         {"amount": 1.0325, "effective_from": "2027-03-01", "announced_date": "2026-12-14"})
+
+    def test_needs_planned_title_amount_and_start_month(self):
+        day = date(2026, 12, 14)
+        self.assertIsNone(wm_dividends.parse_plan("WM Declares Quarterly Dividend", WM_PLAN, day))
+        self.assertIsNone(wm_dividends.parse_plan(WM_TITLE, WM_PLAN.replace("to be paid in March 2027", "to be paid next year"), day))
+        self.assertIsNone(wm_dividends.parse_plan(WM_TITLE, WM_PLAN.replace("$1.0325 per share", "C$1.0325 per share"), day))
+        self.assertIsNone(wm_dividends.parse_plan(WM_TITLE, WM_PLAN.replace("March 2027", "March 2029"), day))  # 1년 밖
+        self.assertIsNone(wm_dividends.parse_plan(WM_TITLE, NOC, day))                    # 보통의 배당 선언문
+
+
 class ImportTests(unittest.TestCase):
     def setUp(self):
         db_module.DB_PATH.unlink(missing_ok=True)
@@ -111,6 +137,26 @@ class ImportTests(unittest.TestCase):
                          "VALUES ('NOC', '2026-11-30', '2026-12-16', 2.47, 'USD', 'sa', 'now')")
         self.assertEqual(wm_dividends.import_recent(days=3)["covered"], 1)
         self.assertEqual([r["source"] for r in self.rows("NOC")], ["sa"])
+
+    def test_plan_goes_to_dividend_plans_not_events(self):
+        wm = sqlite3.connect(self.wm_path)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        wm.executemany("INSERT INTO articles VALUES (?, ?, ?, ?, ?)",
+                       [(7, WM_TITLE, "2026-12-14", now, 0), (8, WM_TITLE, "2026-12-14", now, 0)])
+        wm.executemany("INSERT INTO dividend_texts VALUES (?, ?, ?, ?)",
+                       [(7, "HD", WM_PLAN, now), (8, "MMM", WM_PLAN, now)])   # MMM은 수집 종목이 아니다
+        wm.commit()
+        wm.close()
+        self.assertEqual(wm_dividends.import_recent(days=3, dry_run=True)["plans"], ["HD 2027-03부터 $1.0325 (wm #7)"])
+        with connect() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM dividend_plans").fetchone()[0], 0)   # dry-run은 안 쓴다
+        self.assertEqual(wm_dividends.import_recent(days=3)["plans"], ["HD 2027-03부터 $1.0325 (wm #7)"])
+        self.assertEqual(wm_dividends.import_recent(days=3)["plans"], [])                             # 다시 돌려도 그대로
+        with connect() as conn:
+            plans = [tuple(r) for r in conn.execute(
+                "SELECT ticker, effective_from, amount, currency, announced_date, source, ref FROM dividend_plans")]
+        self.assertEqual(plans, [("HD", "2027-03-01", 1.0325, "USD", "2026-12-14", "wm", "7")])
+        self.assertEqual(self.rows("HD"), [])                                                         # 배당 이벤트는 만들지 않는다
 
     def test_rerun_keeps_single_row(self):
         wm_dividends.import_recent(days=3)

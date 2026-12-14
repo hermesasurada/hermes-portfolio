@@ -11,7 +11,7 @@ from .constants import DIVIDEND_LOOKAHEAD_DAYS
 from .dates import positive_float, today_kst
 from .db import connect
 from .dividend_raise import annotate_raise_markers, load_regular_series
-from .dividend_schedule import consolidated_dividend_events, event_schedule_date
+from .dividend_schedule import consolidated_dividend_events, event_schedule_date, load_dividend_plans
 from .prices import fx_rates, latest_prices
 from .queries import clean_account_ids, load_holding_rows
 from .tickers import ticker_currency
@@ -148,6 +148,7 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
             tickers if tickers else [],
         ).fetchall()
         regular_series, raise_eligible = load_regular_series(conn, tickers)
+        plans = load_dividend_plans(conn, tickers)
 
     holdings_by_ticker: dict[str, list[dict]] = {}
     for holding in holdings:
@@ -157,7 +158,7 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
     rates = fx_rates(prices)   # FX_TICKERS 기반 전 통화 — 수동 dict는 CNY/TWD 누락 버그가 있었다
     rows = []
     dividend_events = [
-        event for event in consolidated_dividend_events(event_rows, history_rows)
+        event for event in consolidated_dividend_events(event_rows, history_rows, plans)
         if start <= (event_schedule_date(event) or start) <= end
     ]
     # 분기배당 기업의 증액(확정·예정) 표시 — 개별 기업만(ETF 분배금 제외)

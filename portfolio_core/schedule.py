@@ -6,7 +6,7 @@ from datetime import timedelta
 from .dates import today_kst
 from .db import connect
 from .dates import shift_months
-from .dividend_schedule import consolidated_dividend_events, event_schedule_date
+from .dividend_schedule import consolidated_dividend_events, event_schedule_date, load_dividend_plans
 from .earnings_history import collapse_near_earnings_events
 from . import company_events, etf_holdings
 from .dividend_schedule import parse_date
@@ -111,6 +111,7 @@ def load_schedule(
             ORDER BY d.ticker, date(COALESCE(d.pay_date, d.ex_date))
             """
         ).fetchall()
+        plans = load_dividend_plans(conn)   # 회사가 밝힌 인상 계획 — 추정 행 금액에만 쓴다
 
     etf_cache = etf_holdings._cache()
     ticker_meta = {
@@ -153,7 +154,7 @@ def load_schedule(
     # 배당은 기준일과 지급일을 나눠 싣는다(2026-11-08 사용자 지시). 기준일은 record_date, 없으면 ex_date.
     # date는 예전 소비자를 위해 지급일(없으면 배당락일)을 그대로 둔다.
     dividends = []
-    for event in consolidated_dividend_events(actual_rows, history_rows):
+    for event in consolidated_dividend_events(actual_rows, history_rows, plans):
         schedule_date = event_schedule_date(event)
         base_date = parse_date(event.get("record_date") or event.get("ex_date"))
         in_range = [day for day in (schedule_date, base_date) if day and start <= day <= end]

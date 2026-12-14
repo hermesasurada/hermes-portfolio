@@ -366,6 +366,23 @@ def ensure_dividend_tables(conn: sqlite3.Connection) -> None:
         ON dividend_events(pay_date, ex_date)
         """
     )
+    # 회사가 미리 밝힌 배당 인상 계획(2026-12-15, `wm_dividends.import_plans`) — 날짜 없는 '계획'이라 배당 이벤트가 아니다.
+    # effective_from(YYYY-MM-01) 달부터 지급되는 회차의 주당 금액. 추정 행(`dividend_schedule.estimated_events`)만 읽는다.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dividend_plans (
+            ticker TEXT NOT NULL,
+            effective_from TEXT NOT NULL,
+            amount REAL NOT NULL,
+            currency TEXT NOT NULL,
+            announced_date TEXT,
+            source TEXT NOT NULL,
+            ref TEXT,
+            fetched_at TEXT NOT NULL,
+            PRIMARY KEY (ticker, effective_from)
+        )
+        """
+    )
 
 
 def ensure_stock_split_tables(conn: sqlite3.Connection) -> None:

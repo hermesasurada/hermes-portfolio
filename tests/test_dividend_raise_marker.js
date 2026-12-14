@@ -15,6 +15,7 @@ ctx.__rows = [
   row('UP', '2026-10-30', {kind: 'confirmed', pct: 10, yoy_pct: 12.5, previous_date: '2026-07-15', year_ago_date: '2025-10-15'}),
   row('SOON', '2026-11-20', {kind: 'expected', pct: 10.2, raised_date: '2025-11-20'}),
   row('FLAT', '2026-11-25', null),
+  row('PLAN', '2026-11-27', {kind: 'planned', pct: 9.26, previous_amount: 0.945, announced_date: '2026-10-14'}),
 ];
 h.evaluate(ctx, `dividendLoadKey = 'k'; dividendData = {rows: __rows}; sortState.dividend = {key: 'pay_date', dir: 1}; dividendMonthOverrides = new Map();`);
 ctx.renderDividendTable();
@@ -22,6 +23,8 @@ const tr = ticker => body.innerHTML.split('<tr').find(part => part.includes(`dat
 assert.match(tr('UP'), /class="dividend-raise-confirmed" title="배당 증액 확정 — 직전 회차\(07\/15\) 대비 \+10%, 작년 같은 분기 대비 \+12\.5%"/);
 assert.match(tr('SOON'), /class="dividend-raise-expected" title="다음 회차 증액 예상 — 작년 같은 분기\(2025\.11\)에 \+10\.2% 증액/);
 assert.doesNotMatch(tr('FLAT'), /dividend-raise-/);
+// 회사가 미리 밝힌 인상 계획(2026-12-15 WM): 같은 주황, 금액이 계획 금액이라 '최근 배당 기준' 꼬리말은 없다
+assert.match(tr('PLAN'), /class="dividend-raise-expected" title="배당 인상 계획 — 회사 발표\(2026\.10\), 직전 회차 대비 \+9\.3% · 회차별 선언 전이라 날짜는 추정"/);
 
 const css = fs.readFileSync(require('node:path').join(__dirname, '../portfolio_static/styles.css'), 'utf8');
 assert.match(css, /\.dividend-raise-confirmed,\s*\.stat-yield-link\.dividend-raise-confirmed:hover \{\s*color: var\(--up\);\s*font-weight: 700;/);
