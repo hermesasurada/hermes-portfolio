@@ -248,7 +248,7 @@
               <label for="nameFilter">명칭</label>
               <input id="nameFilter" type="search" placeholder="종목명·티커" autocomplete="off" spellcheck="false" aria-label="종목명 또는 티커 필터">
             </span>
-            <button id="mobileFiltersToggle" class="mobile-filters-toggle" type="button" aria-expanded="false" aria-controls="interestSectorControl tagFilterControl currencyFilterControl">필터</button>
+            <button id="mobileFiltersToggle" class="mobile-filters-toggle" type="button" aria-expanded="false" aria-controls="interestSectorControl tagFilterControl currencySegments">필터</button>
             <span class="currency-filter-control sector-filter-control hidden" id="interestSectorControl">
               <label id="interestSectorLabel">섹터</label>
               <button class="sector-filter-btn" id="interestSectorButton" type="button"
@@ -260,12 +260,6 @@
               <button class="sector-filter-btn" id="tagFilterButton" type="button"
                 aria-haspopup="true" aria-expanded="false" aria-labelledby="tagFilterLabel tagFilterButton">전체</button>
               <div class="sector-filter-panel hidden" id="tagFilterPanel" role="group" aria-label="태그 다중 선택(하나라도 가진 종목)"></div>
-            </span>
-            <span class="currency-filter-control" id="currencyFilterControl">
-              <label for="currencyFilter">통화</label>
-              <select id="currencyFilter" aria-label="통화 필터">
-                <option value="all">전체</option>
-              </select>
             </span>
             <div class="segmented currency-segments single-option" id="currencySegments" role="group" aria-label="통화 필터"></div>
             <button class="ghost-btn tx-popup-open" id="transactionsPopupOpen" type="button" aria-haspopup="dialog" aria-controls="transactionsModal">거래내역</button>

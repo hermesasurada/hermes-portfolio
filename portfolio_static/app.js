@@ -22,6 +22,7 @@ let dividendInFlight = null;
 let dividendMonthOverrides = new Map();
 // 배당 팝업 필터(2026-12-05): 이름(배당 대상)·통화. 팝업을 닫아도 이 화면에서는 유지한다.
 let dividendFilter = { owner: "all", currency: "all" };
+let selectedCurrency = "all";   // 통화 필터의 지금 값(목록에 없는 통화를 저장해 둔 동안은 all)
 let chartTicker = null;
 let chartLoadInFlight = null;
 let chartPayload = null;
@@ -518,18 +519,13 @@ document.getElementById("nameFilter").addEventListener("input", () => {
   syncFilterToggleControls();
   render();
 });
-document.getElementById("currencyFilter").value = storageGet(detailStorage.currencyFilter) || "all";
-document.getElementById("currencyFilter").addEventListener("change", () => {
-  storageSet(detailStorage.currencyFilter, currencyFilterValue());
-  syncFilterToggleControls();
-  render();
-});
 document.getElementById("currencySegments").addEventListener("click", event => {
   const value = event.target.closest?.(".seg-btn")?.dataset.currency;
-  const select = document.getElementById("currencyFilter");
-  if (!value || value === select.value) return;
-  select.value = value;
-  select.dispatchEvent(new Event("change"));
+  if (!value || value === selectedCurrency) return;
+  selectedCurrency = value;
+  storageSet(detailStorage.currencyFilter, value);
+  syncFilterToggleControls();
+  render();
 });
 // 티커 링크·배당이력 버튼은 문서 위임 한 곳에서만 처리한다.
 // (렌더마다 개별 addEventListener를 다시 붙이면 교체되지 않은 영역에

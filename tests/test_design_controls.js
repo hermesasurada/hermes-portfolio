@@ -16,7 +16,7 @@ function element() {
     getAttribute(name) { return this.attrs[name]; },
   };
 }
-const ids = Object.fromEntries(['mobileFiltersToggle', 'currencyFilterControl',
+const ids = Object.fromEntries(['mobileFiltersToggle', 'currencySegments',
   'interestSectorControl', 'interestSectorButton'].map(id => [id, element()]));
 const body = element(), toolbar = element();
 let renders = 0, closed = 0, currency = 'all';
@@ -45,7 +45,7 @@ sync();
 assert.equal(ids.mobileFiltersToggle.textContent, '필터');
 currency = 'USD'; sync();
 assert.equal(ids.mobileFiltersToggle.textContent, '필터 · 적용');
-ids.currencyFilterControl.classList.add('hidden'); sync();
+ids.currencySegments.classList.add('hidden'); sync();
 assert.equal(ids.mobileFiltersToggle.textContent, '필터'); // Inapplicable controls don't mark filtered.
 ids.interestSectorButton.classList.add('filtering'); sync();
 assert.equal(ids.mobileFiltersToggle.textContent, '필터 · 적용');
@@ -62,7 +62,7 @@ assert.doesNotMatch(css, /change-session-note|change-with-session/);
 assert.doesNotMatch(css, /#interestTableWrap \.interest-detail-list td\[data-interest-col="2"\] \{\s*padding-right: 9px;/);
 assert.match(css, /\.pct-chip\.session-closed,\s*\.pct-chip\.session-holiday \{\s*background: transparent;\s*outline: 1px solid[^}]*outline-offset: -1px;/);
 assert.match(css, /\.pct-chip\.session-holiday \{ outline-style: dashed;/);
-assert.match(css, /\.title-tools:not\(\.filters-expanded\) :is\(#interestSectorControl, #tagFilterControl, #currencyFilterControl\)/);
+assert.match(css, /\.title-tools:not\(\.filters-expanded\) :is\(#interestSectorControl, #tagFilterControl, #currencySegments\)/);
 for (const file of ['index.html','state.js','app.js','app-holdings.js','styles.css']) {
   assert.doesNotMatch(fs.readFileSync(path.join(root,file),'utf8'), /showIndexes|ignoreIndexes|function indexRows\(/);
 }

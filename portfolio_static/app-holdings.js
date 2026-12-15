@@ -110,7 +110,7 @@ function performanceDetailEnabled() {
   return document.getElementById("performanceDetailToggle")?.checked || false;
 }
 function currencyFilterValue() {
-  return document.getElementById("currencyFilter")?.value || "all";
+  return selectedCurrency;
 }
 function nameFilterValue() {
   return String(document.getElementById("nameFilter")?.value || "").trim();
@@ -449,8 +449,7 @@ function renderUsPriceControl() {
 }
 
 function renderCurrencyFilter() {
-  const select = document.getElementById("currencyFilter");
-  if (!select || !data) return;
+  if (!data) return;
   const saved = storageGet(detailStorage.currencyFilter) || "all";
   // 지금 보고 있는 목록(선택 계좌 또는 관심그룹)에 실제로 있는 통화만 노출한다.
   // 전 종목 기준으로 만들면 국내 계좌만 선택해도 USD·EUR가 남았다.
@@ -462,16 +461,12 @@ function renderCurrencyFilter() {
     const order = { KRW: 0, USD: 1, JPY: 2, EUR: 3 };
     return (order[a] ?? 99) - (order[b] ?? 99) || String(a).localeCompare(String(b));
   });
-  select.innerHTML = [
-    `<option value="all">전체</option>`,
-    ...currencies.map(currency => `<option value="${esc(currency)}">${esc(currency)}</option>`),
-  ].join("");
-  select.value = currencies.includes(saved) ? saved : "all";
-  renderCurrencySegments(currencies, select.value);
+  selectedCurrency = currencies.includes(saved) ? saved : "all";
+  renderCurrencySegments(currencies, selectedCurrency);
   syncFilterToggleControls();
 }
 
-// PC는 같은 값을 바로 고르는 버튼으로 보인다. 통화가 하나뿐이면 고를 것이 없어 숨긴다(CSS).
+// PC·모바일 모두 바로 고르는 버튼으로 보인다(모바일은 '필터'를 펼쳤을 때). 통화가 하나뿐이면 고를 것이 없어 숨긴다(CSS).
 function renderCurrencySegments(currencies, selected) {
   const segments = document.getElementById("currencySegments");
   if (!segments) return;
@@ -1011,7 +1006,6 @@ function syncFilterToggleControls() {
     const control = document.getElementById(controlId);
     if (toggle && control) control.classList.toggle("enabled", toggle.checked);
   });
-  document.getElementById("currencyFilterControl")?.classList.toggle("active", currencyFilterValue() !== "all");
   document.getElementById("nameFilterControl")?.classList.toggle("active", Boolean(nameFilterValue()));
   syncMobileFilterIndicator();
 }
@@ -1020,7 +1014,7 @@ function syncMobileFilterIndicator() {
   const filterButton = document.getElementById("mobileFiltersToggle");
   if (filterButton) {
     const visible = id => !document.getElementById(id)?.classList.contains("hidden");
-    const filtered = (visible("currencyFilterControl") && currencyFilterValue() !== "all")
+    const filtered = (visible("currencySegments") && currencyFilterValue() !== "all")
       || (visible("interestSectorControl") && document.getElementById("interestSectorButton")?.classList.contains("filtering"))
       || (visible("tagFilterControl") && document.getElementById("tagFilterButton")?.classList.contains("filtering"));
     filterButton.classList.toggle("active", Boolean(filtered));
@@ -1069,7 +1063,6 @@ function syncDetailTabs() {
   // 통계 지표 도움말 버튼은 통합 세부내역에서 노출
   document.getElementById("fxAdjustedControl")?.classList.toggle("hidden", showingChart || showingFxInterest);
   document.getElementById("nameFilterControl")?.classList.toggle("hidden", showingChart);
-  document.getElementById("currencyFilterControl")?.classList.toggle("hidden", showingChart || showingFxInterest);
   document.getElementById("currencySegments")?.classList.toggle("hidden", showingChart || showingFxInterest);
   document.getElementById("rowCount")?.classList.toggle("hidden", showingChart);
   document.getElementById("visibleRowsControl")?.classList.toggle("hidden", showingChart);

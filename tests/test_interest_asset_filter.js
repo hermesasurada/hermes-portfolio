@@ -50,9 +50,11 @@ assert.equal(h.evaluate(ctx, 'interestAssetType'), 'etf');
 assert.equal(ctx.localStorage.getItem('portfolio.detail.interestAssetType'), 'etf');
 assert.equal(ctx.document.getElementById('interestAssetTypeToggle').textContent, 'ETF');
 const css = h.readStatic('styles.css');
-assert.match(css, /@media \(min-width: 981px\) \{ #interestAssetTypeToggle, #currencyFilterControl, #columnPresetControl \{ display: none; \} \}/);
-assert.match(css, /@media \(max-width: 980px\) \{ \.interest-asset-segments, \.currency-segments, \.column-preset-segments \{ display: none; \} \}/);
-// 통화 버튼(2026-11-05): 선택 상자와 같은 값을 보이고, 목록에 통화가 하나면 숨긴다
+assert.match(css, /@media \(min-width: 981px\) \{ #interestAssetTypeToggle, #columnPresetControl \{ display: none; \} \}/);
+assert.match(css, /@media \(max-width: 980px\) \{ \.interest-asset-segments, \.column-preset-segments \{ display: none; \} \}/);
+// 통화 버튼: PC·모바일 같은 모양(2026-12-15, 모바일 선택 상자 폐지), 목록에 통화가 하나면 숨긴다
+assert.doesNotMatch(h.readStatic('index.html'), /id="currencyFilter(Control)?"/);
+assert.match(css, /\.currency-segments \{ max-width: 100%; overflow-x: auto; \}/);
 const segments = ctx.document.getElementById('currencySegments');
 ctx.renderCurrencySegments(['KRW', 'USD'], 'USD');
 assert.equal((segments.innerHTML.match(/class="seg-btn/g) || []).length, 3);
