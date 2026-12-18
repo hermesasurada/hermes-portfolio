@@ -7243,7 +7243,8 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 @media (min-width: 981px) {
   .chart-view.chart-rail {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 440px;
+    /* 레일 폭: 기본 440px, 비교 종목이 셋 이상이면 syncChartRailLayout이 표 폭으로 넓힌다 */
+    grid-template-columns: minmax(0, 1fr) var(--chart-rail-width, 440px);
     grid-template-areas: "head rail" "stage rail";
     grid-template-rows: auto 1fr;
     column-gap: 16px;
@@ -7282,7 +7283,8 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
   .chart-view.chart-rail #chartStats .cstat-row.empty { display: none; }
   .chart-view.chart-rail #chartStats .cstat-row.m-filler { display: grid; }
   /* 비교 지표표는 행이 많아 줄일 수 없다 — 차트 높이 안에서 표 안쪽을 스크롤한다(아래 끝은 차트와 맞춘다). */
-  .chart-view.chart-rail .cstat-compare-wrap { flex: 1 1 0; min-height: 0; overflow: auto; }
+  /* scrollbar-gutter: 세로 스크롤바 자리를 늘 잡아 둬야 레일 폭 계산(chartCompareTableWidth)이 흔들리지 않는다. */
+  .chart-view.chart-rail .cstat-compare-wrap { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 }
 
 /* ── 모바일 개별종목 툴바 한 줄(2026-11-16 사용자 지시) ──

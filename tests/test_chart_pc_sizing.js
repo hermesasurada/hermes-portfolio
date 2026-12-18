@@ -40,6 +40,16 @@ assert.ok(railMin - 440 - 16 - 28 >= 1340, railMin);
 // CSS: 레일 배치는 PC에서만, 지표판은 2열 세로 우선(모바일과 같은 --mobile-order)
 const css = h.readStatic('styles.css');
 const pc = h.mediaBlocks(css, '(min-width: 981px)').map(b => b.text).join('\n');
+// 레일 폭(2026-12-18): 기본 440px, 비교 지표표가 더 넓으면 표 폭까지. 차트는 980px 아래로 줄이지 않는다.
+assert.equal(h.evaluate(ctx, 'CHART_RAIL_WIDTH'), 440);
+assert.equal(ctx.chartRailWidth(1855, 0), 440);          // 비교 아님
+assert.equal(ctx.chartRailWidth(1855, 385), 440);        // 종목 2개(표 368 + 테두리·스크롤바)는 기본 폭 안
+assert.equal(ctx.chartRailWidth(1855, 503), 503);        // 3개부터 표 폭
+assert.equal(ctx.chartRailWidth(1855, 620.4), 621);      // 소수 폭은 올림(1px 모자라 스크롤이 생기지 않게)
+assert.equal(ctx.chartRailWidth(1855, 1095), 1855 - 16 - 980);   // 한도: 차트 980px 확보
+assert.equal(ctx.chartRailWidth(1300, 900), 440);        // 한도가 기본 폭보다 작아도 440 아래로는 안 줄인다
+assert.match(pc, /\.chart-view\.chart-rail \{[^}]*grid-template-columns: minmax\(0, 1fr\) var\(--chart-rail-width, 440px\)/);
+assert.match(pc, /\.chart-view\.chart-rail \.cstat-compare-wrap \{[^}]*scrollbar-gutter: stable/);
 assert.match(pc, /\.chart-view\.chart-rail \{[^}]*grid-template-areas: "head rail" "stage rail"/);
 assert.match(pc, /\.chart-view\.chart-rail > \.chart-stats \{[^}]*align-self: stretch/);   // 레일 아래 끝 = 차트 아래 끝
 assert.match(pc, /\.chart-view\.chart-rail #chartStats \.cstat-board \{[^}]*flex: 1 1 0;[^}]*minmax\(24px, 1fr\)/);

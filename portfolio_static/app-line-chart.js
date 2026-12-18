@@ -1541,9 +1541,26 @@ function bindChartInteractions(points, payload, geometry) {
 // 남는 폭은 viewBox를 넓혀 같은 기간을 더 촘촘히 그린다. 모바일(≤980px)은 예전 그대로 980 단위.
 const CHART_BASE_WIDTH = 980;
 const CHART_MAX_SCALE = 1.4;
-// 차트 화면이 이 폭 이상이면 오른쪽에 지표 레일(440px)을 둔다. 레일을 둬도 차트가 기본 폭 최대치(약 1,340px)
+// 차트 화면이 이 폭 이상이면 오른쪽에 지표 레일(기본 440px)을 둔다. 레일을 둬도 차트가 기본 폭 최대치(약 1,340px)
 // 아래로 줄지 않는 폭이다 — 1920px 모니터의 전체 폭(약 1,540px)에서는 레일 없이 차트만 넓어진다.
 const CHART_RAIL_MIN_WIDTH = 1840;
+const CHART_RAIL_WIDTH = 440;
+const CHART_RAIL_GAP = 16;
+
+// 레일 폭(px). 비교 지표표가 440px보다 넓으면(종목 3개부터) 표가 가로로 밀리지 않게 표 폭까지 넓힌다
+// (2026-12-18 사용자 지시). 차트는 기본 그림 폭(980px) 아래로 줄이지 않아, 그 한도를 넘는 종목 수부터는 표 안쪽을 민다.
+function chartRailWidth(viewWidth, tableWidth) {
+  const limit = Math.max(CHART_RAIL_WIDTH, (Number(viewWidth) || 0) - CHART_RAIL_GAP - CHART_BASE_WIDTH);
+  return Math.min(limit, Math.max(CHART_RAIL_WIDTH, Math.ceil(Number(tableWidth) || 0)));
+}
+
+// 지금 그려진 비교 지표표의 바깥 폭: 표 + 테두리 + 세로 스크롤바 자리.
+function chartCompareTableWidth() {
+  const wrap = document.querySelector?.("#chartStats .cstat-compare-wrap");
+  const board = wrap?.firstElementChild;
+  if (!board) return 0;
+  return (board.offsetWidth || 0) + Math.max(0, (wrap.offsetWidth || 0) - (wrap.clientWidth || 0));
+}
 
 // 차트 아래로 쓸 수 있는 화면 높이(px) — 아래 비교 검색 줄과 여백 64px을 남긴다. reserve는 차트별로 더 남길 높이.
 function chartAvailableHeight(canvasEl, reserve = 0) {
@@ -1584,6 +1601,10 @@ function syncChartRailLayout() {
   view.classList.remove("chart-rail");
   const on = !compact && Boolean(chartTicker) && !performanceChartOpen && (view.clientWidth || 0) >= CHART_RAIL_MIN_WIDTH;
   view.classList.toggle("chart-rail", on);
+  // 비교를 벗어나면(표가 없으면) 속성을 지워 기본 폭으로 돌아간다.
+  const railWidth = on && chartComparePayloads.length ? chartRailWidth(view.clientWidth, chartCompareTableWidth()) : CHART_RAIL_WIDTH;
+  if (railWidth > CHART_RAIL_WIDTH) view.style?.setProperty?.("--chart-rail-width", `${railWidth}px`);
+  else view.style?.removeProperty?.("--chart-rail-width");
   return on;
 }
 
