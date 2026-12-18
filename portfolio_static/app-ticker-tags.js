@@ -115,6 +115,7 @@ function initTagFilter() {
     if (panel.classList.contains("hidden")) {
       renderTagFilterPanel();
       panel.classList.remove("hidden");
+      placeFilterPanel(panel, document.getElementById("tagFilterControl"));
       button.setAttribute("aria-expanded", "true");
     } else {
       closeTagFilterPanel();

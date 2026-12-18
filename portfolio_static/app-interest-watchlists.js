@@ -645,6 +645,38 @@ function syncInterestSectorFilter(rows) {
   syncMobileFilterIndicator();
 }
 
+// 목록 필터 드롭다운(섹터·태그) 위치. 목록 카드(.section)가 overflow: hidden이라 카드 안에 absolute로 두면
+// 행이 몇 개 없을 때 메뉴가 카드 아래 끝에서 잘렸다(2026-12-18 사용자 지적). 화면 기준(fixed)으로 필터 칸 바로 아래에 두고,
+// 높이는 화면 아래 끝까지로 줄인다. 아래 자리가 너무 좁고 위가 더 넓으면 위로 연다. 스크롤·창 크기 변경 때 다시 맞춘다.
+const FILTER_PANEL_GAP = 6;
+const FILTER_PANEL_MARGIN = 8;
+const FILTER_PANEL_MAX_HEIGHT = 300;
+function placeFilterPanel(panel, anchor) {
+  if (!panel || !anchor || panel.classList.contains("hidden")) return;
+  const rect = anchor.getBoundingClientRect();
+  const viewW = document.documentElement.clientWidth || window.innerWidth;
+  const viewH = window.innerHeight;
+  const below = viewH - rect.bottom - FILTER_PANEL_GAP - FILTER_PANEL_MARGIN;
+  const above = rect.top - FILTER_PANEL_GAP - FILTER_PANEL_MARGIN;
+  const natural = Math.min(FILTER_PANEL_MAX_HEIGHT, panel.scrollHeight || FILTER_PANEL_MAX_HEIGHT);
+  const up = below < natural && above > below;
+  const maxHeight = Math.max(0, Math.min(FILTER_PANEL_MAX_HEIGHT, up ? above : below));
+  panel.style.maxHeight = `${Math.floor(maxHeight)}px`;
+  const height = Math.min(panel.offsetHeight || natural, maxHeight);
+  const top = up ? rect.top - FILTER_PANEL_GAP - height : rect.bottom + FILTER_PANEL_GAP;
+  const width = panel.offsetWidth || 0;
+  const left = Math.max(FILTER_PANEL_MARGIN, Math.min(rect.left, viewW - width - FILTER_PANEL_MARGIN));
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.left = `${Math.round(left)}px`;
+}
+
+function placeOpenFilterPanels() {
+  placeFilterPanel(document.getElementById("interestSectorPanel"), document.getElementById("interestSectorControl"));
+  placeFilterPanel(document.getElementById("tagFilterPanel"), document.getElementById("tagFilterControl"));
+}
+window.addEventListener?.("resize", placeOpenFilterPanels);
+window.addEventListener?.("scroll", placeOpenFilterPanels, true);   // 표 안쪽 스크롤 포함(capture)
+
 function closeInterestSectorPanel() {
   document.getElementById("interestSectorPanel")?.classList.add("hidden");
   document.getElementById("interestSectorButton")?.setAttribute("aria-expanded", "false");
@@ -836,6 +868,7 @@ function initInterestSectorFilter() {
     if (opening) {
       renderInterestSectorPanel();
       panel.classList.remove("hidden");
+      placeFilterPanel(panel, document.getElementById("interestSectorControl"));
       button.setAttribute("aria-expanded", "true");
     } else {
       closeInterestSectorPanel();

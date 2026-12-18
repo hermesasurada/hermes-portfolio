@@ -2843,10 +2843,9 @@ tr:hover .fav-star,
 }
 .sector-filter-btn.filtering { color: var(--brand); }
 .sector-filter-btn::after { content: " ▾"; color: var(--muted); font-size: 9px; }
+/* 화면 기준(fixed) — 목록 카드가 overflow: hidden이라 absolute면 표가 짧을 때 잘린다. 자리는 placeFilterPanel이 정한다. */
 .sector-filter-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+  position: fixed;
   z-index: 30;
   min-width: 132px;
   max-height: 300px;
