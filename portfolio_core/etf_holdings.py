@@ -314,3 +314,49 @@ def load_etf_exposure(ticker: str) -> dict:
         # 상위 일부만 공개된 ETF는 '없음'이 미편입을 뜻하지 않는다
         "partial": sum(1 for key in collected if not cache[key].get("complete")),
     }
+
+
+# ── 해외 ETF의 통화 노출(손익 분해용, 2026-12-18) ──
+# 원화로 거래되는 해외 ETF(KODEX 미국S&P500 등)는 원화 가격 안에 환율이 들어 있다. 구성종목 심볼의 거래소로
+# 통화를 정하고 비중을 더한다: 접미사 없는 영문 = 미국(USD), 숫자·빈 심볼(국내 이름) = 원화.
+# 전체 구성(complete)이면 목록 밖(채권·예금)은 원화, 상위 몇 개뿐이면 나머지도 같은 비율이라고 본다.
+SYMBOL_SUFFIX_CURRENCY = {
+    "T": "JPY", "KS": "KRW", "KQ": "KRW", "SS": "CNY", "SZ": "CNY", "HK": "HKD", "TW": "TWD", "TWO": "TWD",
+    "DE": "EUR", "F": "EUR", "PA": "EUR", "MI": "EUR", "MC": "EUR", "AS": "EUR", "BR": "EUR", "HE": "EUR",
+    "LS": "EUR", "IR": "EUR", "VI": "EUR", "L": "GBP", "SW": "CHF", "TO": "CAD", "AX": "AUD",
+    "ST": "SEK", "OL": "NOK", "CO": "DKK", "TA": "ILS", "IS": "TRY", "SI": "SGD",
+}
+
+
+def holding_symbol_currency(symbol: str) -> str | None:
+    clean = str(symbol or "").strip().upper()
+    if not clean or clean.isdigit():
+        return "KRW"
+    if "." in clean:
+        return SYMBOL_SUFFIX_CURRENCY.get(clean.rsplit(".", 1)[1])
+    return "USD" if any(ch.isalpha() for ch in clean) else None
+
+
+def etf_currency_exposure(tickers) -> dict[str, dict[str, float]]:
+    """{ETF 티커: {외화: 비중 0~1}} — 외화 노출이 있는 ETF만. 모르는 거래소는 원화로 본다."""
+    out: dict[str, dict[str, float]] = {}
+    for ticker in tickers_upper(tickers):
+        entry = _entry(ticker)
+        if not entry:
+            continue
+        listed = 0.0
+        foreign: dict[str, float] = {}
+        for item in entry.get("items") or []:
+            weight = item.get("weight")
+            if not isinstance(weight, (int, float)) or weight <= 0:
+                continue
+            listed += float(weight)
+            currency = holding_symbol_currency(item.get("symbol"))
+            if currency and currency != "KRW":
+                foreign[currency] = foreign.get(currency, 0.0) + float(weight)
+        denominator = 100.0 if entry.get("complete") else listed
+        if not foreign or denominator <= 0:
+            continue
+        scale = 1.0 / max(denominator, sum(foreign.values()))
+        out[ticker] = {currency: round(weight * scale, 4) for currency, weight in foreign.items()}
+    return out

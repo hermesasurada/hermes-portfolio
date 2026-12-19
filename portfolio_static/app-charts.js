@@ -406,8 +406,9 @@ function renderPerformanceChart(payload) {
   // 예전엔 false를 넘겨 컨트롤 묶음을 통째로 숨겼지만, 이제 성과차트도 '부드럽게'를
   // 쓰므로 켜 둔다(로그·BB·일목 등 개별 버튼은 sync 안에서 성과일 때 숨긴다).
   if (typeof syncChartDisplayControls === "function") syncChartDisplayControls(true);
-  const statsEl = document.getElementById("chartStats");
-  if (statsEl) statsEl.innerHTML = "";   // 성과 차트엔 종목별 지표 패널 숨김
+  // 성과 차트엔 종목별 지표 패널 대신 손익 분해 표(app-performance-attribution.js)
+  renderPerformanceAttribution();
+  loadPerformanceAttribution();
   document.getElementById("chartIcon").innerHTML = `<span class="asset-icon">%</span>`;
   document.getElementById("chartTicker").textContent = "성과";
   document.getElementById("chartName").textContent = "";
@@ -784,6 +785,7 @@ function closeChart(updateHash = true) {
   syncSidebarTabs();
   performanceLoadInFlight = null;
   performancePayload = null;
+  performanceAttribution = { key: "", data: null, error: "" };   // 다시 열 때 새로 계산(그 사이 거래가 바뀌었을 수 있다)
   syncPerformanceTitle("");
   syncPerformanceLegendHost("");
   if (updateHash && (location.hash.startsWith("#chart=") || location.hash === "#performance")) {

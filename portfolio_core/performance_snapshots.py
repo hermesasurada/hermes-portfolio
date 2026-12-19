@@ -99,7 +99,20 @@ def _shift_days(day: str, days: int) -> str:
     return (date.fromisoformat(day) - timedelta(days=days)).isoformat()
 
 
-def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+def build_account_series(
+    conn: sqlite3.Connection,
+    account_id: int,
+    *,
+    fixed_rate_date: str | None = None,
+    exposure: dict[str, dict[str, float]] | None = None,
+) -> list[dict]:
+    """계좌의 일별 구성요소 시계열.
+
+    저장 스냅샷은 인자 없이 부른다. 손익 분해(performance_attribution)만 두 인자를 쓴다:
+      fixed_rate_date : 고정환율 r0를 이 날 환율로(기본은 기준일)
+      exposure        : 원화로 거래되는 해외 ETF의 통화 노출 {티커: {통화: 비중}} — 고정환율 값에서
+                        그 비중만큼은 그날 환율 대신 r0로 본다(구성종목 기준 추정).
+    """
     anchor = account_anchor(conn, account_id)
     if not anchor:
         return []
@@ -145,8 +158,11 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
     # 세후 배당 수입(지급일, 금액, 통화) — 평가와 같은 역산 포지션·거래로 배당락일 보유분을 센다.
     dividends = account_dividend_payments(conn, account_id, anchor, today, opening, trades)
     fx: dict[str, _Series | None] = {}
+    exposure = {ticker: weights for ticker, weights in (exposure or {}).items()
+                if ticker in currency_of and currency_of[ticker] == "KRW"}
     for currency in (set(currency_of.values()) | {str(f["currency"] or "KRW").upper() for f in flows}
-                     | {account_currency} | {currency for _day, _net, currency in dividends}):
+                     | {account_currency} | {currency for _day, _net, currency in dividends}
+                     | {currency for weights in exposure.values() for currency in weights}):
         fx[currency] = None if currency == "KRW" else _load_series(conn, FX_TICKER_FOR.get(currency, f"{currency}KRW"), since)
 
     def to_krw(amount: float, currency: str, day: str) -> float | None:
@@ -157,17 +173,32 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
         return None if rate is None else amount * rate
 
     # 고정환율 r0: 통화별 기준일 환율(없으면 그 통화 시계열의 첫 값). 원화는 1.
+    fixed_day = fixed_rate_date or anchor
     fixed_rate: dict[str, float | None] = {}
     for currency, series in fx.items():
         if series is None:
             fixed_rate[currency] = 1.0
         else:
-            fixed_rate[currency] = series.at(anchor) if series.at(anchor) is not None else (
+            fixed_rate[currency] = series.at(fixed_day) if series.at(fixed_day) is not None else (
                 series.values[0] if series.values else None)
 
     def to_fixed_krw(amount: float, currency: str) -> float | None:
         rate = fixed_rate.get(currency)
         return None if rate is None else amount * rate
+
+    def holding_to_fixed_krw(amount: float, ticker: str, currency: str, day: str) -> float | None:
+        # 해외 ETF(원화 가격)는 노출 비중만큼 그날 환율 → 고정환율로 바꿔 본다. 환율을 모르는 통화는 원화로 둔다.
+        weights = exposure.get(ticker)
+        if not weights:
+            return to_fixed_krw(amount, currency)
+        factor = 1.0
+        for exposure_currency, weight in weights.items():
+            series = fx.get(exposure_currency)
+            actual = series.at(day) if series is not None else None
+            fixed = fixed_rate.get(exposure_currency)
+            if actual and fixed:
+                factor += weight * (fixed / actual - 1.0)
+        return amount * factor
 
     def flow_to_fixed_krw(amount: float, currency: str, day: str) -> float | None:
         # 외화 계좌에 원화로 넣은 돈은 그날 환율로 계좌통화가 된 뒤 고정환율로 평가한다.
@@ -218,7 +249,7 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
                 cash = to_krw(gross, trade_currency, event_day)
                 if cash is not None:
                     trade_cash += sign * cash
-                cash_fixed = to_fixed_krw(gross, trade_currency)
+                cash_fixed = holding_to_fixed_krw(gross, ticker, trade_currency, event_day)
                 if cash_fixed is not None:
                     trade_cash_fixed += sign * cash_fixed
             for f in flows_by_day.get(event_day, []):
@@ -249,7 +280,7 @@ def build_account_series(conn: sqlite3.Connection, account_id: int) -> list[dict
             krw = to_krw(qty * close, currency, day)
             if krw is not None:
                 value += krw
-            krw_fixed = to_fixed_krw(qty * close, currency)
+            krw_fixed = holding_to_fixed_krw(qty * close, ticker, currency, day)
             if krw_fixed is not None:
                 value_fixed += krw_fixed
         out.append({

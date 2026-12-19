@@ -80,6 +80,16 @@ function apiFetchAccountPerformance(accountIds, allAccounts, options = {}) {
   return fetchJson(`/api/account-performance?${query.toString()}`);
 }
 
+function apiFetchPerformanceAttribution(accountIds, allAccounts, options = {}) {
+  const query = new URLSearchParams();
+  if (!allAccounts) query.set("account_ids", (accountIds || []).join(","));
+  if (options.range) query.set("range", options.range);
+  if (options.start) query.set("start", options.start);
+  if (options.end) query.set("end", options.end);
+  if (options.base) query.set("base", options.base);
+  return fetchJson(`/api/performance/attribution?${query.toString()}`);
+}
+
 function apiFetchTransactions(accountIds, allAccounts) {
   const query = allAccounts ? "" : `?account_ids=${encodeURIComponent((accountIds || []).join(","))}`;
   return fetchJson(`/api/transactions${query}`);

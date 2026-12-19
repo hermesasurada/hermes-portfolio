@@ -26,6 +26,7 @@ from portfolio_core.payload_compact import compact_chart_payload, compact_perfor
 from portfolio_core.charts import load_account_performance, load_price_chart
 from portfolio_core.price_since import load_price_since
 from portfolio_core.performance_snapshots import load_account_snapshots, rebuild_account_snapshots
+from portfolio_core.performance_attribution import load_performance_attribution
 from portfolio_core.constants import (
     KOREAN_ETF_BRANDS,
     KOREAN_SUFFIXES,
@@ -578,6 +579,16 @@ class Handler(BaseHTTPRequestHandler):
             end=query_first(query, "end"),
         ))
 
+    def api_performance_attribution(self, query: dict[str, list[str]]) -> dict:
+        """성과 화면 '손익 분해' — 기간 손익을 주가·환율 효과로(2026-12-18)."""
+        return load_performance_attribution(
+            self.query_values(query, "account_ids"),
+            range_key=query_first(query, "range"),
+            start=query_first(query, "start"),
+            end=query_first(query, "end"),
+            base=query_first(query, "base", "start"),
+        )
+
     def api_dividends(self, query: dict[str, list[str]]) -> dict:
         return load_dividends(self.query_values(query, "account_ids"))
 
@@ -697,6 +708,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/price-since": api_price_since,
         "/api/account-performance": api_account_performance,
         "/api/performance/snapshots": api_performance_snapshots,
+        "/api/performance/attribution": api_performance_attribution,
         "/api/cash-flows": api_cash_flows,
         "/api/dividends": api_dividends,
         "/api/dividend-history": api_dividend_history,

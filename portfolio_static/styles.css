@@ -6636,6 +6636,34 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
 @media (max-width: 980px) { .perf-end-label { font-size: 24px; stroke-width: 6px; } }
 .perf-end-name { font-family: var(--grid-num-font); font-weight: 500; }
 .perf-end-value { font-weight: 700; }
+/* ── 성과 손익 분해 표(2026-12-18 사용자 지시, app-performance-attribution.js) — 성과 차트 아래 #chartStats 자리 ──
+   가로선만, 숫자는 리스트 숫자 글꼴 오른쪽 정렬, 칸 여백은 목록 표와 같은 6px(선에 붙지 않게). 좁으면 표 안에서 가로로 민다. */
+.perf-attribution { display: grid; gap: 8px; }
+.perf-attr-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.perf-attr-title { color: var(--ink); font-size: 14px; font-weight: 700; }
+.perf-attr-base { height: 28px; }
+.perf-attr-base .seg-btn { height: 22px; min-width: 64px; }
+.perf-attr-caption { color: var(--muted); font-family: var(--grid-num-font); font-size: 11.5px; font-weight: 500; }
+.perf-attr-wrap { overflow-x: auto; }
+.perf-attr-table { width: max-content; min-width: 0; border-collapse: collapse; }
+.perf-attr-table :is(th, td) { padding: 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 13px; }
+.perf-attr-table thead th { color: var(--muted); font-size: 11.5px; font-weight: 600; text-align: right; background: var(--surface-2); }
+.perf-attr-table thead th:first-child,
+.perf-attr-table tbody th { text-align: left; }
+/* 전역 th 규칙(머리 높이 48px·아래 그림자)을 행 머리(tbody th)에서 푼다 */
+.perf-attr-table tbody th { height: auto; color: var(--ink); font-weight: 500; background: var(--panel); box-shadow: none; }
+/* 좁은 화면에서 표를 가로로 밀어도 계좌 이름 칸은 남긴다 */
+.perf-attr-table tbody th { position: sticky; left: 0; z-index: 1; }
+/* 머리 칸은 전역 표 머리 규칙(sticky·z-index)이 있어 한 단계 위로 */
+.perf-attr-table thead th:first-child { position: sticky; left: 0; z-index: 4; }
+.perf-attr-table td { font-family: var(--list-num-font); font-weight: 400; text-align: right; }
+.perf-attr-table td > small { display: block; font-size: 11px; line-height: 1.3; }
+.perf-attr-table tr.perf-attr-subtotal > * { background: color-mix(in srgb, var(--surface-2) 60%, var(--panel)); }
+.perf-attr-table tr.perf-attr-total > * { font-weight: 700; border-top: 1px solid var(--muted); border-bottom: 0; }
+.perf-attr-notes { margin: 0; padding-left: 16px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+@media (max-width: 980px) {
+  .perf-attr-table :is(th, td) { padding: 6px 8px; font-size: 12px; }
+}
 
 @media (max-width: 980px) {
   .chart-head .chart-identity { grid-template-columns: auto minmax(0, 1fr); width: 100%; gap: 8px; }
