@@ -34,6 +34,7 @@ import portfolio_core.ticker_metadata as ticker_metadata_module
 import portfolio_core.price_store as price_store_module
 from portfolio_core.earnings_history import backfill_earnings_month, collapse_near_earnings_events
 import collect_prices as collect_prices_module
+import portfolio_core.collect_common as collect_common_module
 from portfolio_core.collect_common import parse_categories
 from portfolio_core.collectors import CollectedPrice
 from portfolio_core.fundamentals import (
@@ -1671,23 +1672,18 @@ def test_stockanalysis_fills_foreign_pay_dates_without_touching_amounts():
         "2026-03-30": {"ticker": "7974.T", "ex_date": "2026-03-30", "pay_date": "2026-06-29", "amount": 177.0},
         "2019-01-01": {"ticker": "7974.T", "ex_date": "2019-01-01", "pay_date": None, "amount": 1.0},
     }
-    original = S._fetch_stockanalysis_dividends
-    S._fetch_stockanalysis_dividends = lambda ticker: [
+    found = S._merge_pay_dates(events, [
         {"ex_date": "2025-09-30", "pay_date": "2025-12-01", "amount": 42.0},    # 배당락일 하루 차이
         {"ex_date": "2022-09-29", "pay_date": "2022-12-01", "amount": 630.0},   # 분할 미보정 금액
-    ]
-    sources: list[str] = []
-    try:
-        S._apply_stockanalysis_pay_dates("7974.T", events, sources)
-    finally:
-        S._fetch_stockanalysis_dividends = original
+    ])
 
     assert events["2025-09-29"]["pay_date"] == "2025-12-01"   # ±3일 안이면 같은 회차
     assert events["2022-09-29"]["pay_date"] == "2022-12-01"
     assert events["2022-09-29"]["amount"] == 63.0             # 분할 미보정 금액을 들이지 않는다
     assert events["2026-03-30"]["pay_date"] == "2026-06-29"   # 이미 있는 지급일은 유지
     assert events["2019-01-01"]["pay_date"] is None           # 멀면 채우지 않는다
-    assert sources == ["sa_paydate"]
+    assert found
+    assert not S._merge_pay_dates(events, [])
 
 
 def test_jp_history_fills_estimated_pay_date():
@@ -2603,7 +2599,7 @@ def test_collect_quotes_does_not_record_intentionally_skipped_runs():
     import collect_quotes as cq
 
     recorded = []
-    originals = (cq.collect_snapshots, cq.update_collector_run, cq.initialize_schema, _sys.argv)
+    originals = (cq.collect_snapshots, collect_common_module.update_collector_run, cq.initialize_schema, _sys.argv)
 
     class _Lock:
         def __enter__(self): return True
@@ -2613,7 +2609,7 @@ def test_collect_quotes_does_not_record_intentionally_skipped_runs():
     try:
         cq.collector_lock = lambda scope: _Lock()
         cq.initialize_schema = lambda: None
-        cq.update_collector_run = lambda name, count, meta=None: recorded.append((name, count))
+        collect_common_module.update_collector_run = lambda name, count, meta=None: recorded.append((name, count))
         _sys.argv = ["collect_quotes.py", "--category", "kr", "--skip-technicals"]
         cq.collect_snapshots = lambda categories, tickers: ([], [])            # 개장 전: 건너뜀
         assert cq.main() == 0 and recorded == []
@@ -2621,7 +2617,7 @@ def test_collect_quotes_does_not_record_intentionally_skipped_runs():
         cq.main()
         assert recorded == [("price", 0), ("price:kr", 0)]
     finally:
-        cq.collect_snapshots, cq.update_collector_run, cq.initialize_schema, _sys.argv = originals
+        cq.collect_snapshots, collect_common_module.update_collector_run, cq.initialize_schema, _sys.argv = originals
         cq.collector_lock = original_lock
 
 

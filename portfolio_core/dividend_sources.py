@@ -7,6 +7,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from html import unescape
 from pathlib import Path
@@ -153,15 +155,6 @@ def _polygon_candidate(ticker: str) -> bool:
     return ticker_currency(ticker) == "USD" and "." not in ticker and ticker != "BTC"
 
 
-def _source_attempt_due(source: str, status: str | None) -> bool:
-    text = status or ""
-    return source not in text or f"{source}_error" in text
-
-
-def _polygon_attempt_due(ticker: str, status: str | None) -> bool:
-    return bool(_polygon_api_key()) and _polygon_candidate(ticker) and _source_attempt_due("polygon", status)
-
-
 def _fetch_polygon_dividends(ticker: str) -> list[dict]:
     key = _polygon_api_key()
     if not key:
@@ -269,23 +262,8 @@ def _stockanalysis_exchange(ticker: str) -> str | None:
     return STOCKANALYSIS_EXCHANGES.get(symbol[symbol.rindex("."):])
 
 
-_stockanalysis_candidate = _polygon_candidate     # 둘 다 '미국 상장 달러 종목'
-
-
 def _kr_dividend_candidate(ticker: str) -> bool:
     return ticker_currency(ticker) == "KRW" and ticker.upper().endswith(KOREAN_SUFFIXES)
-
-
-def _stockanalysis_attempt_due(ticker: str, status: str | None) -> bool:
-    return _stockanalysis_candidate(ticker) and _source_attempt_due("stockanalysis", status)
-
-
-def _opendart_attempt_due(ticker: str, status: str | None) -> bool:
-    return is_opendart_candidate(ticker) and _source_attempt_due("opendart", status)
-
-
-def _kr_history_attempt_due(ticker: str, status: str | None) -> bool:
-    return _kr_dividend_candidate(ticker) and _source_attempt_due("kr_history", status)
 
 
 # ── KRX KIND: 한국 ETF 분배금 (SEIBRO 대체) ──────────────────────────────────
@@ -424,10 +402,6 @@ _KRX_SHORT_CODE = re.compile(r"[0-9A-Z]{6}")   # 신규 ETF는 0167Z0처럼 영�
 
 def _kind_candidate(ticker: str) -> bool:
     return _kr_dividend_candidate(ticker) and bool(_KRX_SHORT_CODE.fullmatch(ticker.split(".", 1)[0].upper()))
-
-
-def _kind_attempt_due(ticker: str, status: str | None) -> bool:
-    return _kind_candidate(ticker) and _source_attempt_due("kind", status)
 
 
 def _fetch_kind_etf_dividends(ticker: str, name: str | None) -> list[dict]:
@@ -623,143 +597,130 @@ def _source_error(source: str, ticker: str, exc: Exception) -> str:
     return f"{source}_error({type(exc).__name__})"
 
 
-def _collect_source(
-    ticker: str,
-    label: str,
-    fetcher,
-    events: dict[str, dict],
-    sources: list[str],
-) -> None:
+def _event_date(value) -> date | None:
     try:
-        fetched = _ask_source(label, fetcher, ticker)
-        sources.append(label if fetched else f"{label}0")
-        for event in fetched:
-            if event.get("ex_date"):
-                events[event["ex_date"]] = event
-    except Exception as exc:
-        sources.append(_source_error(label, ticker, exc))
-
-
-def _apply_stockanalysis_pay_dates(
-    ticker: str, events: dict[str, dict], sources: list[str],
-) -> None:
-    """해외 종목의 빈 지급일을 StockAnalysis 값으로 채운다(금액·기준일은 손대지 않는다).
-
-    배당락일이 하루씩 어긋나는 원천 차이를 감안해 ±3일까지 같은 회차로 본다.
-    이미 지급일이 있는 회차(야후 캘린더가 준 다가올 1건 등)는 덮어쓰지 않는다.
-    """
-    try:
-        fetched = _ask_source("stockanalysis", _fetch_stockanalysis_dividends, ticker)
-    except Exception as exc:
-        sources.append(_source_error("sa_paydate", ticker, exc))
-        return
-    pay_dates: list[tuple[date, str]] = []
-    for event in fetched:
-        ex_text, pay_text = event.get("ex_date"), event.get("pay_date")
-        if not ex_text or not pay_text:
-            continue
-        try:
-            pay_dates.append((date.fromisoformat(ex_text), pay_text))
-        except ValueError:
-            continue
-    if not pay_dates:
-        sources.append("sa_paydate0")
-        return
-    filled = 0
-    for ex_text, event in events.items():
-        if event.get("pay_date"):
-            continue
-        try:
-            ex_date = date.fromisoformat(ex_text)
-        except ValueError:
-            continue
-        match = min(pay_dates, key=lambda item: abs((item[0] - ex_date).days))
-        if abs((match[0] - ex_date).days) <= 3:
-            event["pay_date"] = match[1]
-            filled += 1
-    sources.append("sa_paydate" if filled else "sa_paydate0")
+        return date.fromisoformat(str(value))
+    except ValueError:
+        return None
 
 
 def _near_dates(known: list[date], ex_date_text: str, days: int = 4) -> bool:
     """ex_date가 이미 확보한 권위 소스 배당락일과 ±days일 안인가 — 소스별 관례차로 생기는 근접 중복 판정."""
-    if not known:
-        return False
+    day = _event_date(ex_date_text)
+    return day is not None and any(abs((day - other).days) <= days for other in known)
+
+
+def _merge_overwrite(events: dict[str, dict], fetched: list[dict]) -> bool:
+    """같은 배당락일은 이 소스 값으로 덮는다."""
+    for event in fetched:
+        if event.get("ex_date"):
+            events[event["ex_date"]] = event
+    return bool(fetched)
+
+
+def _merge_missing(events: dict[str, dict], fetched: list[dict]) -> bool:
+    """앞 소스가 준 배당락일과 ±4일 안에 겹치지 않는 회차만 더한다."""
+    known = [day for day in map(_event_date, events) if day]
+    for event in fetched:
+        ex = event.get("ex_date")
+        if ex and not _near_dates(known, ex):
+            events.setdefault(ex, event)
+    return bool(fetched)
+
+
+def _merge_pay_dates(events: dict[str, dict], fetched: list[dict]) -> bool:
+    """빈 지급일만 채운다(금액·기준일은 손대지 않는다).
+
+    배당락일이 하루씩 어긋나는 원천 차이를 감안해 ±3일까지 같은 회차로 본다.
+    이미 지급일이 있는 회차(야후 캘린더가 준 다가올 1건 등)는 덮어쓰지 않는다.
+    """
+    pay_dates = [
+        (day, event["pay_date"]) for event in fetched
+        if event.get("pay_date") and (day := _event_date(event.get("ex_date")))
+    ]
+    filled = False
+    for ex_text, event in events.items():
+        ex_date = _event_date(ex_text)
+        if event.get("pay_date") or ex_date is None or not pay_dates:
+            continue
+        match = min(pay_dates, key=lambda item: abs((item[0] - ex_date).days))
+        if abs((match[0] - ex_date).days) <= 3:
+            event["pay_date"] = match[1]
+            filled = True
+    return filled
+
+
+def _fetch_kr_history_dividends(ticker: str) -> list[dict]:
+    """한국 종목의 야후 배당 이력(캘린더 추정분 제외)."""
+    return [
+        {**event, "source": "kr-history"} for event in _fetch_yahoo_dividends(ticker)
+        if event.get("source") == "yf-history" and event.get("amount") is not None
+    ]
+
+
+@dataclass(frozen=True)
+class DividendSource:
+    label: str                                           # 상태 문자열에 남는 이름(값이 없으면 label0, 실패는 label_error(...))
+    applies: Callable[[str], bool]                       # 이 종목에 묻는가
+    fetch: Callable[[str, str | None], list[dict]]       # (티커, 종목명) → 이벤트
+    merge: Callable[[dict[str, dict], list[dict]], bool]   # 앞 소스 결과에 합치고 '값이 있었나'를 돌려준다
+    service: str = ""                                    # 연속 시간 초과를 함께 세는 서비스(비면 label)
+    retry: str = ""                                      # 실패·미시도일 때 캐시 기한 전에도 다시 받나: always | without_feed
+
+
+# 위에서부터 차례로 묻고 합친다 = 우선순위. 한국은 앞 소스가 권위(OpenDART 공시 → KIND ETF 분배금 공시 → 야후 과거분),
+# 미국은 뒤 소스가 권위(Polygon이 선언일·기준일·미래 확정분까지 덮어쓴다).
+# without_feed: Polygon 선언 피드가 확인해 주는 종목은 다음 요일 차례에 함께 받는다 — 보조 소스 실패로 매일 다시
+# 받으면 그날 차례(1/7)가 계속 더해진다(2026-12-22, 나스닥).
+# 함수는 lambda로 감싸 부를 때 찾는다(테스트가 모듈 함수를 바꿔 끼운다).
+DIVIDEND_SOURCES = (
+    DividendSource("opendart", lambda t: _kr_dividend_candidate(t) and is_opendart_candidate(t),
+                   lambda t, _n: fetch_opendart_dividends(t), _merge_overwrite, retry="always"),
+    DividendSource("kind", lambda t: _kind_candidate(t),
+                   lambda t, n: _fetch_kind_etf_dividends(t, n), _merge_missing, retry="always"),
+    DividendSource("kr_history", lambda t: _kr_dividend_candidate(t),
+                   lambda t, _n: _fetch_kr_history_dividends(t), _merge_missing, service="yahoo", retry="always"),
+    DividendSource("yahoo", lambda t: not _kr_dividend_candidate(t),
+                   lambda t, _n: _fetch_yahoo_dividends(t), _merge_overwrite),
+    DividendSource("stockanalysis", lambda t: _polygon_candidate(t),
+                   lambda t, _n: _fetch_stockanalysis_dividends(t), _merge_overwrite, retry="without_feed"),
+    DividendSource("sa_paydate", lambda t: bool(_stockanalysis_exchange(t)),
+                   lambda t, _n: _fetch_stockanalysis_dividends(t), _merge_pay_dates, service="stockanalysis"),
+    DividendSource("polygon", lambda t: _polygon_candidate(t) and bool(_polygon_api_key()),
+                   lambda t, _n: _fetch_polygon_dividends(t), _merge_overwrite, retry="always"),
+)
+
+
+def source_retry_due(ticker: str, status: str | None, *, feed_checked: bool) -> bool:
+    """지난 수집에서 실패했거나 아직 묻지 않은 소스가 있어 캐시 기한과 무관하게 다시 받아야 하나."""
+    text = status or ""
+    return any(
+        (source.retry == "always" or (source.retry == "without_feed" and not feed_checked))
+        and (source.label not in text or f"{source.label}_error" in text)
+        and source.applies(ticker)
+        for source in DIVIDEND_SOURCES
+    )
+
+
+def _collect_source(
+    source: DividendSource, ticker: str, name: str | None, events: dict[str, dict], statuses: list[str],
+) -> None:
     try:
-        day = date.fromisoformat(ex_date_text)
-    except ValueError:
-        return False
-    return any(abs((day - other).days) <= days for other in known)
+        fetched = _ask_source(source.service or source.label, source.fetch, ticker, name)
+        found = source.merge(events, fetched)
+    except Exception as exc:
+        statuses.append(_source_error(source.label, ticker, exc))
+        return
+    statuses.append(source.label if found else f"{source.label}0")
 
 
 def _fetch_dividends(ticker: str, name: str | None = None) -> tuple[list[dict], str]:
     events: dict[str, dict] = {}
-    sources = []
-    if _kr_dividend_candidate(ticker):
-        # OpenDART(현금배당결정 공시) = 한국 배당 권위 소스. 확정 주당배당금·
-        # 배당기준일·지급예정일을 먼저 깔고(미래 확정분 포함), KIND/yfinance는
-        # OpenDART와 ±4일 내 겹치지 않는 ex_date만 보강(중복 방지).
-        opendart_ex_dates: list[date] = []
-        if is_opendart_candidate(ticker):
-            try:
-                opendart_events = _ask_source("opendart", fetch_opendart_dividends, ticker)
-                sources.append("opendart" if opendart_events else "opendart0")
-                for event in opendart_events:
-                    if event.get("ex_date"):
-                        events[event["ex_date"]] = event
-                        try:
-                            opendart_ex_dates.append(date.fromisoformat(event["ex_date"]))
-                        except ValueError:
-                            pass
-            except Exception as exc:
-                sources.append(_source_error("opendart", ticker, exc))
-
-        # KIND ETF 분배금 공시 = ETF 권위 소스(기준일·지급일·주당분배금 확정값).
-        # opendart와 ±4일 내 겹치지 않는 ex_date만 덮어쓴다.
-        kind_ex_dates: list[date] = []
-        try:
-            kind_events = _ask_source("kind", _fetch_kind_etf_dividends, ticker, name)
-            sources.append("kind" if kind_events else "kind0")
-            for event in kind_events:
-                ex = event.get("ex_date")
-                if ex and not _near_dates(opendart_ex_dates, ex):
-                    events[ex] = event
-                    try:
-                        kind_ex_dates.append(date.fromisoformat(ex))
-                    except ValueError:
-                        pass
-        except Exception as exc:
-            sources.append(_source_error("kind", ticker, exc))
-
-        try:
-            history_events = [
-                event for event in _ask_source("yahoo", _fetch_yahoo_dividends, ticker)
-                if event.get("source") == "yf-history" and event.get("amount") is not None
-            ]
-            sources.append("kr_history" if history_events else "kr_history0")
-            for event in history_events:
-                ex = event.get("ex_date")
-                # KIND 윈도 밖(과거)만 yfinance로 보강 — 최근분은 KIND가 권위.
-                if ex and not _near_dates(opendart_ex_dates, ex) and not _near_dates(kind_ex_dates, ex):
-                    events.setdefault(ex, {
-                        **event,
-                        "source": "kr-history",
-                    })
-        except Exception as exc:
-            sources.append(_source_error("kr_history", ticker, exc))
-    else:
-        _collect_source(ticker, "yahoo", _fetch_yahoo_dividends, events, sources)
-
-    if _stockanalysis_candidate(ticker):
-        _collect_source(ticker, "stockanalysis", _fetch_stockanalysis_dividends, events, sources)
-    elif _stockanalysis_exchange(ticker):
-        _apply_stockanalysis_pay_dates(ticker, events, sources)
-
-    # Polygon: 권위 소스이므로 마지막에 같은 ex_date를 덮어써 선언일/기준일/미래
-    # 확정분까지 채운다. (분당 5콜 스로틀은 _fetch_polygon_dividends 내부 처리)
-    if _polygon_candidate(ticker) and _polygon_api_key():
-        _collect_source(ticker, "polygon", _fetch_polygon_dividends, events, sources)
-
-    return normalize_dividend_events(ticker, _drop_shadowed_calendar_events(events)), "+".join(sources) or "none"
+    statuses: list[str] = []
+    for source in DIVIDEND_SOURCES:
+        if source.applies(ticker):
+            _collect_source(source, ticker, name, events, statuses)
+    return normalize_dividend_events(ticker, _drop_shadowed_calendar_events(events)), "+".join(statuses) or "none"
 
 
 def _drop_shadowed_calendar_events(events: dict[str, dict]) -> list[dict]:

@@ -191,6 +191,29 @@ class HealthTests(unittest.TestCase):
         self.assertIn("5종목", health.kr_close_problems(conn, yahoo(5))[0])
         self.assertIn("야후 응답 없음", health.kr_close_problems(conn, lambda tickers, period: {})[0])
 
+    def test_one_ticker_off_all_month_is_reported_but_a_short_yahoo_error_is_not(self):
+        import sqlite3
+        import portfolio_healthcheck as health
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE tickers (ticker TEXT, category TEXT)")
+        conn.execute("CREATE TABLE daily_prices (ticker TEXT, date TEXT, close REAL)")
+        today = health.datetime.now(health.KST).date()
+        days = [(today - health.timedelta(days=n)).isoformat() for n in range(1, 21)]
+        conn.execute("INSERT INTO tickers VALUES ('458260.KS', 'kr')")
+        conn.executemany("INSERT INTO daily_prices VALUES ('458260.KS', ?, 100)", [(day,) for day in days])
+        yahoo = lambda off: lambda tickers, period: {"458260.KS": {day: 92.0 if i >= 20 - off else 100.0 for i, day in enumerate(days)}}  # noqa: E731
+        self.assertEqual(health.kr_close_problems(conn, yahoo(health.KR_SEAM_ALERT_DAYS - 1)), [])
+        self.assertIn("458260.KS", health.kr_close_problems(conn, yahoo(health.KR_SEAM_ALERT_DAYS))[0])
+
+    def test_slow_dividend_run_is_reported(self):
+        import portfolio_healthcheck as health
+        run = lambda minutes: {"updated_at": "t", "meta": {"elapsed_seconds": minutes * 60}}  # noqa: E731
+        self.assertEqual(health.dividend_run_problems(run(24)), [])
+        self.assertIn("53분", health.dividend_run_problems(run(53))[0])
+        self.assertEqual(health.dividend_run_problems({"updated_at": "t", "meta": {"split_count": 1}}), [])   # 이전 기록
+        self.assertEqual(health.dividend_run_problems(None), [])
+
 
 if __name__ == "__main__":
     unittest.main()

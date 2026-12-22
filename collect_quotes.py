@@ -11,12 +11,11 @@ from portfolio_core.collect_common import (
     PRICE_SCOPE_CATEGORIES,
     collector_lock,
     parse_categories,
-    price_run_scopes,
+    record_price_run,
 )
 from portfolio_core.db import initialize_schema
 from portfolio_core.price_store import (
     collector_run_due,
-    infer_category,
     load_watch,
     save_daily_prices,
     update_collector_run,
@@ -46,30 +45,14 @@ def main() -> int:
             return 0
         initialize_schema()
         fetched, errors = collect_snapshots(categories, args.ticker)
-        cache_entries = []
-        row_count = 0
-        for item in fetched:
-            row_count += save_daily_prices(item.ticker, item.recent, item.source)
-            cache_entries.append((item.ticker, item.price, item.currency, item.source))
+        row_count = sum(save_daily_prices(item.ticker, item.recent, item.source) for item in fetched)
         # 받을 것도 실패한 것도 없으면(개장 전 한국 수집처럼 일부러 건너뛴 실행) 기록하지 않는다.
         # 'price' 행은 한국·해외·코인 수집기가 번갈아 덮어써서, 건너뛴 실행이 0건으로 덮으면
         # 08:45 점검이 '가격 수집 결과 0건'으로 거짓 경보를 냈다(2026-09-30). 실패는 errors로 남는다.
-        # --ticker 수동 실행도 기록하지 않는다 — 배치 상태를 몇 종목 결과로 덮는다(2026-12-01, collect_prices와 같은 규칙).
-        if (cache_entries or errors) and not args.ticker:
-            meta = {"categories": categories, "errors": len(errors)}
-            update_collector_run("price", len(cache_entries), meta)
-            scopes = price_run_scopes(categories)
-            for scope in scopes:
-                scope_count = (
-                    len(cache_entries)
-                    if len(scopes) == 1
-                    else sum(
-                        1
-                        for item in fetched
-                        if infer_category(item.ticker) in PRICE_SCOPE_CATEGORIES[scope]
-                    )
-                )
-                update_collector_run(f"price:{scope}", scope_count, meta)
+        # --ticker 수동 실행도 기록하지 않는다(record_price_run 설명).
+        if (fetched or errors) and not args.ticker:
+            record_price_run("price", [item.ticker for item in fetched], categories, PRICE_SCOPE_CATEGORIES,
+                             {"categories": categories, "errors": len(errors)})
 
         if not args.skip_technicals and collector_run_due(technical_run_name, TECHNICAL_REFRESH_SECONDS):
             watch = load_watch(categories=categories, tickers=args.ticker)

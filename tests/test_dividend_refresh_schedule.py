@@ -176,15 +176,19 @@ class FeedScheduleTests(unittest.TestCase):
             calls.append(ticker)
             raise TimeoutError("The read operation timed out")
 
+        def source(label, fetch):
+            return dividend_sources.DividendSource(
+                label, lambda _t: True, lambda t, _n: fetch(t), dividend_sources._merge_overwrite)
+
         dividend_sources.reset_source_timeouts()
         self.addCleanup(dividend_sources.reset_source_timeouts)
         limit = dividend_sources.SOURCE_TIMEOUT_LIMIT
         statuses: list[str] = []
         for index in range(limit + 3):
-            dividend_sources._collect_source(f"T{index}", "stockanalysis", slow, {}, statuses)
+            dividend_sources._collect_source(source("stockanalysis", slow), f"T{index}", None, {}, statuses)
         self.assertEqual(len(calls), limit)
         self.assertEqual(statuses[-1], "stockanalysis_error(SourceSkipped)")   # 실패로 남아 다음 차례에 다시 묻는다
-        dividend_sources._collect_source("T", "polygon", lambda _t: [], {}, statuses)   # 다른 소스는 그대로
+        dividend_sources._collect_source(source("polygon", lambda _t: []), "T", None, {}, statuses)   # 다른 소스는 그대로
         self.assertEqual(statuses[-1], "polygon0")
 
     def test_answer_or_other_error_resets_the_timeout_streak(self):

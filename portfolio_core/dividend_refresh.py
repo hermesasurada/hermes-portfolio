@@ -9,17 +9,13 @@ from .dividend_sources import (
     POLYGON_FULL_REFRESH_MAX_AGE_DAYS,
     _cache_due,
     _fetch_dividends,
-    _kind_attempt_due,
-    _kr_history_attempt_due,
     _now_text,
-    _opendart_attempt_due,
     _polygon_api_key,
-    _polygon_attempt_due,
     _polygon_candidate,
     _kr_dividend_candidate,
-    _stockanalysis_attempt_due,
     fetch_polygon_recent_declarations,
     reset_source_timeouts,
+    source_retry_due,
 )
 from .dividend_pipeline import normalize_dividend_events
 from .sa_dividends import PROVISIONAL_SOURCES, drop_superseded
@@ -145,16 +141,7 @@ def refresh_dividend_events(tickers: list[str], *, use_feed: bool = True) -> Non
         due = []
         confirmed = []   # 피드에 새 선언이 없고 전체 재수집 차례도 아닌 Polygon 종목 — 확인 시각만 갱신
         for ticker in clean_tickers:
-            status = statuses.get(ticker)
-            # 보조 소스(StockAnalysis) 실패만으로는 피드가 확인해 주는 미국 종목을 다시 받지 않는다 — 다음 요일 차례에
-            # 함께 받는다. 실패할 때마다 due로 올리면 매일 그날 차례(1/7)가 더해져 빠지지 않는다(2026-12-22, 나스닥).
-            if (
-                (ticker not in feed_scope and _stockanalysis_attempt_due(ticker, status))
-                or _kind_attempt_due(ticker, status)
-                or _kr_history_attempt_due(ticker, status)
-                or _polygon_attempt_due(ticker, status)
-                or _opendart_attempt_due(ticker, status)
-            ):
+            if source_retry_due(ticker, statuses.get(ticker), feed_checked=ticker in feed_scope):
                 due.append(ticker)
             elif ticker in feed_scope and fetched.get(ticker):
                 if ticker in changed or _polygon_full_refresh_due(ticker, full_fetched.get(ticker), today):

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import fcntl
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .price_store import CATEGORIES
+from .price_store import CATEGORIES, infer_category, update_collector_run
 
 
 @contextmanager
@@ -50,13 +51,39 @@ DAILY_PRICE_SCOPE_CATEGORIES = {
 }
 
 
-def price_run_scopes(categories: list[str]) -> list[str]:
-    """실시간 스냅샷 수집 카테고리 → 시장별 collector_runs 스코프 목록."""
+def run_scopes(categories: list[str], scope_categories: dict[str, frozenset[str]]) -> list[str]:
+    """수집 카테고리 → 시장별 collector_runs 스코프 목록."""
     selected = set(categories)
-    return [scope for scope, members in PRICE_SCOPE_CATEGORIES.items() if selected & members]
+    return [scope for scope, members in scope_categories.items() if selected & members]
 
 
-def daily_price_run_scopes(categories: list[str]) -> list[str]:
-    """일배치 수집 카테고리 → 시장별 collector_runs 스코프 목록."""
-    selected = set(categories)
-    return [scope for scope, members in DAILY_PRICE_SCOPE_CATEGORIES.items() if selected & members]
+def record_price_run(
+    name: str,
+    tickers: list[str],
+    categories: list[str],
+    scope_categories: dict[str, frozenset[str]],
+    meta: dict,
+) -> None:
+    """가격 수집 결과를 단일 키(name)와 시장별 키(name:scope)에 남긴다. tickers는 저장한 종목.
+
+    --ticker로 몇 종목만 돈 수동 실행에서는 부르지 않는다 — 배치 상태를 덮어 08:45 점검이 거짓 경보를 낸다
+    (2026-12-01: 카테고리 없이 3종목을 받은 실행이 'price-daily:kr'을 0건으로 덮었다)."""
+    update_collector_run(name, len(tickers), meta)
+    scopes = run_scopes(categories, scope_categories)
+    for scope in scopes:
+        count = (
+            len(tickers)
+            if len(scopes) == 1
+            else sum(1 for ticker in tickers if infer_category(ticker) in scope_categories[scope])
+        )
+        update_collector_run(f"{name}:{scope}", count, meta)
+
+
+@contextmanager
+def stage(name: str, errors: list[str]) -> Iterator[None]:
+    """수집 단계 하나. 실패하면 한 줄 남기고 errors에 이름을 더한 뒤 다음 단계로 넘어간다."""
+    try:
+        yield
+    except Exception as exc:
+        errors.append(name)
+        print(f"Stage failed: {name}: {type(exc).__name__}: {exc}")

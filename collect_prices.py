@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 import urllib.error
 from pathlib import Path
 
@@ -19,8 +20,9 @@ from portfolio_core.collectors import (
 from portfolio_core.collect_common import (
     DAILY_PRICE_SCOPE_CATEGORIES,
     collector_lock,
-    daily_price_run_scopes,
     parse_categories,
+    record_price_run,
+    stage,
 )
 from portfolio_core.corporate_actions import refresh_stock_splits
 from portfolio_core.db import connect, ensure_dividend_tables, initialize_schema
@@ -33,7 +35,6 @@ from portfolio_core.hydration import fetch_new_ticker_history
 from portfolio_core.price_store import (
     earnings_update_due_tickers,
     history_backfill_status,
-    infer_category,
     load_watch,
     load_ticker_profiles,
     repair_split_adjusted_daily_prices,
@@ -288,92 +289,70 @@ def main() -> int:
         if not acquired:
             return 0
         initialize_schema()
-        return _run(args)
+        return run_dividends(args) if args.dividends_only else run_prices(args)
 
 
-def _run(args: argparse.Namespace) -> int:
-    # 배당/분할 전용 모드: 가격·실적 수집을 건너뛰고 전 추적종목 배당만 갱신.
-    if args.dividends_only:
-        stage_errors: list[str] = []
-        split_count = 0
-        dividend_count = 0
-        try:
-            split_count = collect_stock_splits(args.ticker)
-        except Exception as exc:
-            stage_errors.append("splits")
-            print(f"Stage failed: splits: {type(exc).__name__}: {exc}")
-        try:
-            dividend_count = collect_dividend_events(args.ticker)
-        except Exception as exc:
-            stage_errors.append("dividends")
-            print(f"Stage failed: dividends: {type(exc).__name__}: {exc}")
-        if not args.ticker:   # 종목 지정 실행은 배치 상태 기록을 덮지 않는다(아래 price-daily 주석)
-            update_collector_run(
-                "dividends",
-                dividend_count,
-                {
-                    "split_count": split_count,
-                    "stage_errors": stage_errors,
-                },
-            )
-        print(f"Dividends-only: checked {dividend_count} tickers, updated splits for {split_count}")
-        return 1 if stage_errors else 0
+def run_dividends(args: argparse.Namespace) -> int:
+    """배당·분할만 갱신한다(전 추적종목). 가격·실적 수집은 하지 않는다."""
+    started = time.monotonic()
+    stage_errors: list[str] = []
+    split_count = 0
+    dividend_count = 0
+    with stage("splits", stage_errors):
+        split_count = collect_stock_splits(args.ticker)
+    with stage("dividends", stage_errors):
+        dividend_count = collect_dividend_events(args.ticker)
+    if not args.ticker:   # 종목 지정 실행은 배치 상태 기록을 덮지 않는다(record_price_run 설명)
+        update_collector_run("dividends", dividend_count, {
+            "split_count": split_count,
+            "stage_errors": stage_errors,
+            "elapsed_seconds": round(time.monotonic() - started),   # 08:45 점검이 읽는다
+        })
+    print(f"Dividends-only: checked {dividend_count} tickers, updated splits for {split_count}")
+    return 1 if stage_errors else 0
 
+
+def run_prices(args: argparse.Namespace) -> int:
     categories = parse_categories(args.category)
     fetched, errors = collect_prices(categories, args.ticker, args.history_start)
 
     stage_errors: list[str] = []
-    saved_items: list[CollectedPrice] = []
-    saved_tickers = 0
+    saved_tickers: list[str] = []
     row_count = 0
     for item in fetched:
-        try:
+        with stage(f"save:{item.ticker}", stage_errors):
             row_count += save_daily_prices(item.ticker, item.recent, item.source)
-            saved_tickers += 1
-            saved_items.append(item)
-        except Exception as exc:
-            stage_errors.append(f"save:{item.ticker}")
-            print(f"Stage failed: save {item.ticker}: {type(exc).__name__}: {exc}")
+            saved_tickers.append(item.ticker)
 
-    backfill_count = 0
     backfilled: list[str] = []
-    try:
+    with stage("backfill", stage_errors):
         backfill_count, backfilled = backfill_new_tickers(categories, args.ticker)
-    except Exception as exc:
-        stage_errors.append("backfill")
-        print(f"Stage failed: backfill: {type(exc).__name__}: {exc}")
-    if backfill_count:
-        row_count += backfill_count
-        print(f"Backfilled {len(backfilled)} new tickers / {backfill_count} history rows")
+        if backfill_count:
+            row_count += backfill_count
+            print(f"Backfilled {len(backfilled)} new tickers / {backfill_count} history rows")
 
-    technical_tickers = {item.ticker for item in fetched} | set(backfilled)
     if not args.skip_splits:
-        try:
+        with stage("splits", stage_errors):
             split_count = collect_stock_splits(args.ticker)
             if split_count:
                 print(f"Updated stock splits for {split_count} tracked tickers")
-        except Exception as exc:
-            stage_errors.append("splits")
-            print(f"Stage failed: splits: {type(exc).__name__}: {exc}")
+
+    technical_tickers = {item.ticker for item in fetched} | set(backfilled)
     if technical_tickers:
-        try:
+        with stage("technicals", stage_errors):
             technical_updated = refresh_technical_stats_cache(technical_tickers)
             if technical_updated:
                 print(f"Updated {technical_updated} technical stats")
-        except Exception as exc:
-            stage_errors.append("technicals")
-            print(f"Stage failed: technicals: {type(exc).__name__}: {exc}")
+
     if not args.skip_fundamentals:
-        try:
+        with stage("fundamentals", stage_errors):
             fundamentals_updated = collect_fundamentals(categories, args.ticker)
             if fundamentals_updated:
                 print(f"Updated {fundamentals_updated} fundamentals")
-        except Exception as exc:
-            stage_errors.append("fundamentals")
-            print(f"Stage failed: fundamentals: {type(exc).__name__}: {exc}")
+
     earnings_errors: list[str] = []
     if not args.skip_earnings:
-        try:
+        with stage("earnings", stage_errors):
             earnings_entries, earnings_errors = collect_earnings_dates(
                 categories,
                 args.ticker,
@@ -383,44 +362,23 @@ def _run(args: argparse.Namespace) -> int:
             updated_earnings = update_earnings_dates(earnings_entries)
             if updated_earnings:
                 print(f"Updated {updated_earnings} earnings dates")
-        except Exception as exc:
-            stage_errors.append("earnings")
-            print(f"Stage failed: earnings: {type(exc).__name__}: {exc}")
+
     if not args.skip_dividends:
-        try:
+        with stage("dividends", stage_errors):
             dividend_count = collect_dividend_events(args.ticker)
             if dividend_count:
                 print(f"Checked dividend events for {dividend_count} tracked tickers")
-        except Exception as exc:
-            stage_errors.append("dividends")
-            print(f"Stage failed: dividends: {type(exc).__name__}: {exc}")
-    try:
+
+    with stage("performance-snapshots", stage_errors):
         snapshot_rows = rebuild_account_snapshots()
         print(f"Rebuilt performance snapshots: {sum(snapshot_rows.values())} rows / {len(snapshot_rows)} accounts")
-    except Exception as exc:
-        stage_errors.append("performance-snapshots")
-        print(f"Stage failed: performance-snapshots: {type(exc).__name__}: {exc}")
-    run_meta = {
-        "categories": categories,
-        "fetch_errors": len(errors),
-        "stage_errors": stage_errors,
-    }
-    # --ticker로 몇 종목만 돈 수동 실행은 배치 상태(collector_runs)를 기록하지 않는다. 카테고리 없이
-    # 3종목을 받은 실행이 'price-daily:kr'을 0건으로 덮어 08:45 점검이 거짓 경보를 냈다(2026-12-01).
-    daily_scopes = [] if args.ticker else daily_price_run_scopes(categories)
-    if not args.ticker:
-        update_collector_run("price-daily", saved_tickers, run_meta)
-    for scope in daily_scopes:
-        scope_count = (
-            saved_tickers
-            if len(daily_scopes) == 1
-            else sum(
-                1
-                for item in saved_items
-                if infer_category(item.ticker) in DAILY_PRICE_SCOPE_CATEGORIES[scope]
-            )
-        )
-        update_collector_run(f"price-daily:{scope}", scope_count, run_meta)
+
+    if not args.ticker:   # 종목 지정 실행은 배치 상태 기록을 덮지 않는다(record_price_run 설명)
+        record_price_run("price-daily", saved_tickers, categories, DAILY_PRICE_SCOPE_CATEGORIES, {
+            "categories": categories,
+            "fetch_errors": len(errors),
+            "stage_errors": stage_errors,
+        })
     print(f"Updated {len(fetched)} tickers / {row_count} daily rows")
     all_errors = errors + [f"{ticker}:earnings" for ticker in earnings_errors]
     if all_errors:

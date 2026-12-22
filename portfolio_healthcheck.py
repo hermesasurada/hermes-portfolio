@@ -8,7 +8,8 @@
 - 실적일 수집 최신성
 - 가격 정체: 전체 최신일 대비 4일 초과 뒤처진 종목
 - 실시간·일배치 가격 수집 중단/0건: collector_runs 'price', 'price-daily'
-- 한국 종가 대조: 최근 거래일의 DB 종가가 야후 원래 종가와 다른 종목(kr_close_problems)
+- 배당 배치 소요 시간: 평소보다 크게 길어진 실행(dividend_run_problems)
+- 한국 종가 대조: 최근 거래일의 DB 종가가 야후 원래 종가와 다른 날, 한 달 내내 어긋난 종목(kr_close_problems)
 - 시세 소스 실패 누적: 최근 24시간에 수집을 못 한 분 단위 실행 수(quote_source_misses)
 """
 from __future__ import annotations
@@ -128,11 +129,27 @@ def _check_run_group(
         problems.append(f"{label} 결과 0건 ({legacy_run['updated_at']})")
 
 
+# 배당 배치는 정상일 때 20분 안팎이다. 2026-12-17부터 소스 하나가 응답을 멈춰 매일 약 11분씩 늘었는데(24 → 78분)
+# 결과는 모두 성공이라 엿새 동안 드러나지 않았다. 선언 피드 실패로 전 종목을 받는 날(약 90분)도 알린다.
+DIVIDEND_RUN_MAX_MINUTES = 40
+
+
+def dividend_run_problems(run: dict | None) -> list[str]:
+    seconds = ((run or {}).get("meta") or {}).get("elapsed_seconds")
+    if not seconds or seconds <= DIVIDEND_RUN_MAX_MINUTES * 60:
+        return []
+    return [f"배당 수집이 {seconds / 60:.0f}분 걸림(기준 {DIVIDEND_RUN_MAX_MINUTES}분) — 응답이 느린 소스 확인 ({run['updated_at']})"]
+
+
 # 한국 종가 대조(2026-12-22): 9/14 애프터마켓 개장 뒤 석 달 동안 저녁 가격이 종가로 저장됐는데 아무 점검에도 안 걸렸다.
-# 야후도 한 종목이 며칠 틀리는 일이 있어(207940.KS 2026-09-22~10-01), 같은 날 여러 종목이 어긋날 때만 알린다.
+# 야후도 한 종목이 며칠 틀리는 일이 있어(207940.KS 2026-09-22~10-01), ① 최근 일주일 안 같은 날 여러 종목이 어긋나거나
+# ② 한 종목이 최근 한 달에 10거래일 넘게 어긋날 때만 알린다. ②는 새 종목 이력의 단위가 틀려 일배치 가격과
+# 이어지지 않는 경우다(12-02·12-14 등록 ETF 7종목) — 이력이 한 달 안에 어긋나 있으면 등록 다음 날 걸린다.
 KR_CLOSE_LOOKBACK_DAYS = 7
 KR_CLOSE_TOLERANCE = 0.002
 KR_CLOSE_ALERT_TICKERS = 4
+KR_SEAM_LOOKBACK_DAYS = 28
+KR_SEAM_ALERT_DAYS = 10
 
 
 def kr_close_problems(conn: sqlite3.Connection, fetch=fetch_yahoo_kr_closes) -> list[str]:
@@ -142,22 +159,30 @@ def kr_close_problems(conn: sqlite3.Connection, fetch=fetch_yahoo_kr_closes) -> 
         SELECT p.ticker, p.date, p.close FROM daily_prices p JOIN tickers t ON t.ticker = p.ticker
         WHERE t.category = 'kr' AND p.close > 0 AND p.date >= ? AND p.date < ?
         """,
-        ((today - timedelta(days=KR_CLOSE_LOOKBACK_DAYS)).isoformat(), today.isoformat()),
+        ((today - timedelta(days=KR_SEAM_LOOKBACK_DAYS)).isoformat(), today.isoformat()),
     ).fetchall()
     if not rows:
         return []
     yahoo = fetch(sorted({row["ticker"] for row in rows}), period="1mo")
     if not any(yahoo.values()):
         return ["한국 종가 대조를 못 했다 — 야후 응답 없음"]
-    off: dict[str, list[str]] = {}
+    recent = (today - timedelta(days=KR_CLOSE_LOOKBACK_DAYS)).isoformat()
+    by_day: dict[str, list[str]] = {}
+    by_ticker: dict[str, int] = {}
     for row in rows:
         reference = yahoo.get(row["ticker"], {}).get(row["date"])
         if reference and abs(float(row["close"]) / reference - 1) > KR_CLOSE_TOLERANCE:
-            off.setdefault(row["date"], []).append(row["ticker"])
-    return [
+            by_ticker[row["ticker"]] = by_ticker.get(row["ticker"], 0) + 1
+            if row["date"] >= recent:
+                by_day.setdefault(row["date"], []).append(row["ticker"])
+    problems = [
         f"한국 종가가 야후와 다름 {day}: {len(tickers)}종목 ({', '.join(sorted(tickers)[:5])}{' 등' if len(tickers) > 5 else ''})"
-        for day, tickers in sorted(off.items()) if len(tickers) >= KR_CLOSE_ALERT_TICKERS
+        for day, tickers in sorted(by_day.items()) if len(tickers) >= KR_CLOSE_ALERT_TICKERS
     ]
+    seams = [{"ticker": ticker} for ticker, days in sorted(by_ticker.items()) if days >= KR_SEAM_ALERT_DAYS]
+    if seams:
+        problems.append(_issue_summary(f"한국 종가 이력이 최근 한 달 {KR_SEAM_ALERT_DAYS}거래일 이상 야후와 다름", seams))
+    return problems
 
 
 def quote_miss_problems(conn: sqlite3.Connection) -> list[str]:
@@ -315,6 +340,7 @@ def check() -> list[str]:
         DAILY_PRICE_RUN_MAX_AGE_HOURS,
     )
 
+    problems.extend(dividend_run_problems(diag["dividend_run"]))
     problems.extend(quote_misses)
     problems.extend(kr_closes)
     return problems

@@ -22,7 +22,7 @@ db_module.initialize_schema()
 
 import portfolio_healthcheck  # noqa: E402
 from portfolio_core import dividend_sources, hydration, us_live_quotes  # noqa: E402
-from portfolio_core.collect_common import daily_price_run_scopes, price_run_scopes  # noqa: E402
+from portfolio_core.collect_common import DAILY_PRICE_SCOPE_CATEGORIES, PRICE_SCOPE_CATEGORIES, run_scopes  # noqa: E402
 from portfolio_core.db import connect  # noqa: E402
 from portfolio_core.price_store import update_collector_run  # noqa: E402
 from portfolio_core.queries import load_collection_diagnostics  # noqa: E402
@@ -40,12 +40,12 @@ class ScopedCollectorRunTests(unittest.TestCase):
             conn.commit()
 
     def test_scope_mapping(self):
-        self.assertEqual(price_run_scopes(["fx", "overseas", "index"]), ["overseas"])
-        self.assertEqual(price_run_scopes(["kr"]), ["kr"])
-        self.assertEqual(price_run_scopes(["crypto"]), ["crypto"])
-        self.assertEqual(price_run_scopes(["fx", "crypto", "overseas", "kr", "index"]), ["overseas", "kr", "crypto"])
-        self.assertEqual(daily_price_run_scopes(["fx", "crypto", "overseas", "index"]), ["overseas"])
-        self.assertEqual(daily_price_run_scopes(["kr"]), ["kr"])
+        self.assertEqual(run_scopes(["fx", "overseas", "index"], PRICE_SCOPE_CATEGORIES), ["overseas"])
+        self.assertEqual(run_scopes(["kr"], PRICE_SCOPE_CATEGORIES), ["kr"])
+        self.assertEqual(run_scopes(["crypto"], PRICE_SCOPE_CATEGORIES), ["crypto"])
+        self.assertEqual(run_scopes(["fx", "crypto", "overseas", "kr", "index"], PRICE_SCOPE_CATEGORIES), ["overseas", "kr", "crypto"])
+        self.assertEqual(run_scopes(["fx", "crypto", "overseas", "index"], DAILY_PRICE_SCOPE_CATEGORIES), ["overseas"])
+        self.assertEqual(run_scopes(["kr"], DAILY_PRICE_SCOPE_CATEGORIES), ["kr"])
 
     def test_fresh_crypto_does_not_mask_stale_overseas_or_kr(self):
         with connect() as conn:

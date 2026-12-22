@@ -190,7 +190,7 @@ class ExitCodeTests(unittest.TestCase):
         argv = ["collect_quotes.py", "--category", "fx,overseas,index", "--skip-technicals"]
         with mock.patch.object(collect_quotes, "collector_lock", return_value=self._Lock()), \
              mock.patch.object(collect_quotes, "initialize_schema"), \
-             mock.patch.object(collect_quotes, "update_collector_run"), \
+             mock.patch.object(collect_quotes, "record_price_run"), \
              mock.patch.object(collect_quotes, "save_daily_prices", return_value=1), \
              mock.patch.object(collect_quotes, "collect_snapshots", return_value=(fetched, errors)), \
              mock.patch.object(collect_quotes, "source_failures", return_value=failures), \
