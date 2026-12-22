@@ -29,10 +29,13 @@ for (const f of ['app-holdings.js', 'app-interest-columns.js']) {
   assert.match(read(f), /class="ticker-link"/);
 }
 assert.match(read('app-line-chart.js'), /companyProfileLogo\(row\)/);
-assert.match(read('styles.css'), /--company-profile-bg: rgba\(/);
-assert.match(read('styles.css'), /padding: 12px;[^\n]*background: var\(--company-profile-bg\)/);
-assert.match(source, /Math.min\(400, window.innerWidth/);
+// 소개 창은 종목 시세 전광판과 같은 꼴(2026-12-22 사용자 지시): 두 테마 같은 어두운 판, 머리줄 이름 → 티커 → 닫기.
+const css = read('styles.css');
+assert.match(css, /\.company-profile-popover \{[^\n]*background: var\(--board-bg\)/);
+assert.equal(css.match(/--board-bg:/g).length, 1, '전광판 판 색은 다크에서 따로 바꾸지 않는다');
+assert.match(read('index.html'), /company-profile-title"><\/strong>\s*<span class="company-profile-meta"><\/span>\s*<button class="company-profile-close"/);
+assert.match(source, /Math.min\(360, window.innerWidth/);
 const app = read('app.js');
 assert.ok(app.indexOf('const profileBtn') < app.indexOf('const dividendBtn'));
 assert.match(read('index.html'), /popover="manual" role="dialog"/);
-console.log('Company profiles: logo trigger, preserved chart links, compact translucent panel, safe text and request guards passed.');
+console.log('Company profiles: logo trigger, preserved chart links, quote-board panel, safe text and request guards passed.');
