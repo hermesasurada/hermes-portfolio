@@ -404,6 +404,10 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
     # 전날 종가는 이미 DB에 있고 잃는 것이 없다. NXT 프리마켓 표시는 kr_live_quotes가 따로 맡는다.
     if now_kst.weekday() < 5 and now_kst.hour < 9:
         return [], []
+    # 16시부터는 애프터마켓(2026-09-14 개장) 가격이 와서 정규장 종가를 덮는다. 휴장일에도 마지막 저녁 가격이 와서 직전
+    # 거래일 종가를 덮는다. 그때는 받기만 하고(소스 점검·실행 기록 유지) 일봉 행은 남기지 않는다. 15:30~15:59에 받은 값이
+    # 정규장 종가이고, 놓치면 20시 일배치가 분봉에서 다시 받는다(kr_raw_prices). 저녁 가격 표시는 kr_live_quotes가 맡는다.
+    in_session = korea_equity_calendar_day(now_kst.date())["status"] == "open" and now_kst.hour < 16
     ticker_by_code = {kr_ticker_code(ticker): ticker for ticker in watch.get("kr", [])}
     wants_kospi = (
         "KOSPI" in watch.get("index", [])
@@ -445,7 +449,7 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
                                 "high": row.get("hv"),
                                 "low": row.get("lv"),
                                 "volume": row.get("aq"),
-                            })],
+                            })] if in_session else [],
                         )
                     )
         if wants_kospi:

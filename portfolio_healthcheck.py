@@ -2,12 +2,13 @@
 """포트폴리오 수집 파이프라인 일일 점검 — no_agent cron이 stdout을 Telegram으로
 전달한다. 실제 문제가 있을 때만 ⚠️ 요약을 출력하고, 정상일 때는 침묵한다.
 
-점검 항목 (DB 흔적만 읽음, 새 수집 없음 — load_collection_diagnostics 재사용):
+점검 항목 (DB 흔적만 읽음 — load_collection_diagnostics 재사용. 야후를 부르는 것은 한국 종가 대조 하나뿐):
 - 배당 수집 실패: 시도한 모든 소스가 실패한 경우만
 - 펀더멘털·기술지표·배당·분할 캐시 최신성
 - 실적일 수집 최신성
 - 가격 정체: 전체 최신일 대비 4일 초과 뒤처진 종목
 - 실시간·일배치 가격 수집 중단/0건: collector_runs 'price', 'price-daily'
+- 한국 종가 대조: 최근 거래일의 DB 종가가 야후 원래 종가와 다른 종목(kr_close_problems)
 - 시세 소스 실패 누적: 최근 24시간에 수집을 못 한 분 단위 실행 수(quote_source_misses)
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from portfolio_core.db import connect
 from portfolio_core.fundamentals import STATS_CACHE_VERSION
+from portfolio_core.kr_raw_prices import fetch_yahoo_kr_closes
 from portfolio_core.paths import KST
 from portfolio_core.queries import load_collection_diagnostics
 from portfolio_core.technical_stats import TECHNICAL_CACHE_VERSION
@@ -126,6 +128,38 @@ def _check_run_group(
         problems.append(f"{label} 결과 0건 ({legacy_run['updated_at']})")
 
 
+# 한국 종가 대조(2026-12-22): 9/14 애프터마켓 개장 뒤 석 달 동안 저녁 가격이 종가로 저장됐는데 아무 점검에도 안 걸렸다.
+# 야후도 한 종목이 며칠 틀리는 일이 있어(207940.KS 2026-09-22~10-01), 같은 날 여러 종목이 어긋날 때만 알린다.
+KR_CLOSE_LOOKBACK_DAYS = 7
+KR_CLOSE_TOLERANCE = 0.002
+KR_CLOSE_ALERT_TICKERS = 4
+
+
+def kr_close_problems(conn: sqlite3.Connection, fetch=fetch_yahoo_kr_closes) -> list[str]:
+    today = datetime.now(KST).date()
+    rows = conn.execute(
+        """
+        SELECT p.ticker, p.date, p.close FROM daily_prices p JOIN tickers t ON t.ticker = p.ticker
+        WHERE t.category = 'kr' AND p.close > 0 AND p.date >= ? AND p.date < ?
+        """,
+        ((today - timedelta(days=KR_CLOSE_LOOKBACK_DAYS)).isoformat(), today.isoformat()),
+    ).fetchall()
+    if not rows:
+        return []
+    yahoo = fetch(sorted({row["ticker"] for row in rows}), period="1mo")
+    if not any(yahoo.values()):
+        return ["한국 종가 대조를 못 했다 — 야후 응답 없음"]
+    off: dict[str, list[str]] = {}
+    for row in rows:
+        reference = yahoo.get(row["ticker"], {}).get(row["date"])
+        if reference and abs(float(row["close"]) / reference - 1) > KR_CLOSE_TOLERANCE:
+            off.setdefault(row["date"], []).append(row["ticker"])
+    return [
+        f"한국 종가가 야후와 다름 {day}: {len(tickers)}종목 ({', '.join(sorted(tickers)[:5])}{' 등' if len(tickers) > 5 else ''})"
+        for day, tickers in sorted(off.items()) if len(tickers) >= KR_CLOSE_ALERT_TICKERS
+    ]
+
+
 def quote_miss_problems(conn: sqlite3.Connection) -> list[str]:
     since = (datetime.now(KST) - timedelta(hours=24)).strftime("%Y-%m-%d %H")
     try:
@@ -155,6 +189,7 @@ def check() -> list[str]:
     with connect() as conn:
         diag = load_collection_diagnostics(conn)
         quote_misses = quote_miss_problems(conn)
+        kr_closes = kr_close_problems(conn)
         fundamentals = [dict(row) for row in conn.execute(
             """
             SELECT t.ticker, t.name, s.version, s.fetched_at, s.source
@@ -281,6 +316,7 @@ def check() -> list[str]:
     )
 
     problems.extend(quote_misses)
+    problems.extend(kr_closes)
     return problems
 
 

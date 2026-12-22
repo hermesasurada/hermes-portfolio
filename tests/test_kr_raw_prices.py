@@ -1,130 +1,195 @@
-"""한국 일봉 수정주가 → 실제 종가(2026-12-01 사용자 승인). FDR(네이버)은 과거를 분배금 반영 수정주가로 준다."""
+"""한국 일봉 종가 = 실제 정규장 종가(2026-12-22). FDR 종가는 과거엔 수정주가, 애프터마켓 뒤 개별주는 저녁 가격이다."""
 import sqlite3
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import portfolio_healthcheck as health
+import scripts.repair_kr_raw_prices as repair
 from portfolio_core import kr_raw_prices as kr
+from portfolio_core import snapshot_collector as sc
+from portfolio_core.paths import KST
 
 
-def days(n, start=1):
-    return [f"2026-03-{d:02d}" for d in range(start, start + n)]
+def days(n, start="2026-03-02"):
+    first = datetime.strptime(start, "%Y-%m-%d")
+    return [(first + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n)]
 
 
-class SegmentFactorTests(unittest.TestCase):
-    def test_step_factor_per_ex_date_segment(self):
-        # 실제 종가 100 고정, 03-05 배당락 전까지 0.9로 깎인 수정주가, 그 뒤는 실제 그대로
-        raw = {d: 100.0 for d in days(10)}
-        db = {d: (90.0 if d < "2026-03-05" else 100.0) for d in raw}
-        f = kr.segment_factors(db, raw, ["2026-03-05"])
-        self.assertAlmostEqual(f["2026-03-01"], 0.9)
-        self.assertAlmostEqual(f["2026-03-04"], 0.9)
-        self.assertAlmostEqual(f["2026-03-05"], 1.0)   # 배당락일 당일부터 새 구간
+class OfficialCloseTests(unittest.TestCase):
+    def test_before_after_market_the_listed_close_is_official(self):
+        listed = {"2026-09-10": (1000.0, 990.0), "2026-09-11": (1010.0, 1000.0)}
+        self.assertEqual(kr.official_closes(listed, {"2026-09-10": 1300.0}), {"2026-09-10": 1000.0, "2026-09-11": 1010.0})
 
-    def test_yahoo_day_shift_is_absorbed_by_segment_median(self):
-        # 야후가 하루 밀린 날이 한 번 섞여도 구간 중앙값은 흔들리지 않는다
-        raw = {d: 100.0 for d in days(9)}
-        raw["2026-03-03"] = 130.0
-        db = {d: 80.0 for d in raw}
-        f = kr.segment_factors(db, raw, [])
-        self.assertTrue(all(abs(v - 0.8) < 1e-12 for v in f.values()))
+    def test_evening_close_is_replaced_by_next_day_reference(self):
+        # 삼성전자 실제 값: 12-18 저녁 177,800 / 정규장 178,100, 12-21 저녁 186,200 / 정규장 185,600
+        listed = {"2026-12-18": (177800.0, 179000.0), "2026-12-21": (186200.0, 178100.0), "2026-12-22": (180200.0, 185600.0)}
+        out = kr.official_closes(listed, {"2026-12-18": 178100.0, "2026-12-21": 185600.0})
+        self.assertEqual(out, {"2026-12-18": 178100.0, "2026-12-21": 185600.0})   # 마지막 날은 되짚을 수 없어 뺀다
 
-    def test_thin_segment_borrows_next_segment_and_no_overlap_is_identity(self):
-        db = {d: 50.0 for d in days(8)}
-        yahoo = {d: 100.0 for d in days(5, start=4)}   # 03-01~03 구간엔 겹침 없음
-        f = kr.segment_factors(db, yahoo, ["2026-03-04"])
-        self.assertAlmostEqual(f["2026-03-01"], 0.5)
-        self.assertEqual(kr.segment_factors(db, {}, []), {d: 1.0 for d in db})
+    def test_etf_before_ex_date_keeps_listed_close(self):
+        # 475080 분배락 전날: 다음 날 기준가는 7,900으로 깎이지만 목록 종가 7,995가 실제 종가다(야후도 같다)
+        listed = {"2026-09-28": (7995.0, 8000.0), "2026-09-29": (7900.0, 7900.0)}
+        self.assertEqual(kr.official_closes(listed, {"2026-09-28": 7995.0})["2026-09-28"], 7995.0)
 
-    def test_latest_segment_is_raw_and_unknown_ex_dates_change_nothing(self):
-        # 03-05 배당락을 알면 앞 구간만, 모르면 전 기간을 중앙값 하나로 나누지 않고 그대로 둔다(2026-12-22)
-        raw = {d: 100.0 for d in days(10)}
-        db = {d: (90.0 if d < "2026-03-05" else 100.0) for d in raw}
-        known = kr.segment_factors(db, raw, ["2026-03-05"], latest_is_raw=True)
-        self.assertAlmostEqual(known["2026-03-04"], 0.9)
-        self.assertEqual(known["2026-03-10"], 1.0)
-        unknown = kr.segment_factors(db, raw, [], latest_is_raw=True)
-        self.assertEqual(set(unknown.values()), {1.0})
-        # 배당락 이튿날 등록: 마지막 구간이 얇아도 앞 구간 배율을 빌려 오늘 값을 부풀리지 않는다
-        thin = kr.segment_factors({d: (90.0 if d < "2026-03-10" else 100.0) for d in raw}, raw, ["2026-03-10"], latest_is_raw=True)
-        self.assertEqual(thin["2026-03-10"], 1.0)
+    def test_off_tick_yahoo_does_not_override_naver(self):
+        # 207940: 야후가 조정한 1,381,619.875원은 호가 단위가 아니다. 반대로 호가에 맞으면 권리락일로 보고 야후를 쓴다.
+        listed = {"2026-09-22": (1392000.0, 1380000.0), "2026-09-23": (1373000.0, 1391000.0)}
+        self.assertEqual(kr.official_closes(listed, {"2026-09-22": 1381619.875})["2026-09-22"], 1391000.0)
+        self.assertEqual(kr.official_closes(listed, {"2026-09-22": 1400000.0})["2026-09-22"], 1400000.0)
 
-    def test_unadjust_rows_divides_ohlc_and_keeps_adjusted_close(self):
-        rows = [{"date": "2026-03-02", "open": 9.0, "high": 9.9, "low": 8.1, "close": 9.0, "adj_close": None},
-                {"date": "2026-03-03", "open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0, "adj_close": None}]
-        out = kr.unadjust_rows(rows, {"2026-03-02": 0.9, "2026-03-03": 1.0})
-        self.assertAlmostEqual(out[0]["close"], 10.0)
-        self.assertAlmostEqual(out[0]["high"], 11.0)
-        self.assertEqual(out[0]["adj_close"], 9.0)
-        self.assertIs(out[1], rows[1])   # 배율 1이면 그대로
+
+class UnitFactorTests(unittest.TestCase):
+    def test_split_boundary_and_short_yahoo_errors(self):
+        ds = days(90)
+        actual = {d: (500.0 if i < 40 else 100.0) for i, d in enumerate(ds)}
+        yahoo = {d: 100.0 for d in ds}
+        for i in (60, 61, 62, 63, 64, 65):   # 야후가 6일 내리 틀린 구간
+            yahoo[ds[i]] = 99.3
+        yahoo[ds[38]] = 480.0                # 경계 근처의 엉뚱한 날
+        f = kr.unit_factors(actual, yahoo)
+        self.assertEqual({f[d] for d in ds[:40]}, {5.0})
+        self.assertEqual({f[d] for d in ds[40:]}, {1.0})
+
+    def test_without_yahoo_prices_stay_actual(self):
+        self.assertEqual(set(kr.unit_factors({d: 100.0 for d in days(5)}, {}).values()), {1.0})
+
+
+class DailyRowTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [{"date": d, "open": 100.0, "high": 110.0, "low": 95.0, "close": 104.0, "volume": 10.0} for d in days(7, "2026-12-15")]
+        self.closes = {row["date"]: 101.0 for row in self.rows}
+        patcher = mock.patch.object(kr, "fetch_session_close", side_effect=lambda code, day: self.closes.get(day))
+        self.fetch = patcher.start()
+        self.addCleanup(patcher.stop)
+        pending = mock.patch.object(kr, "session_close_pending", return_value=False)
+        self.pending = pending.start()
+        self.addCleanup(pending.stop)
+
+    def test_settled_rows_are_not_overwritten(self):
+        stored = {row["date"] for row in self.rows} - {self.rows[2]["date"]}
+        out = kr.daily_kr_rows("005930.KS", self.rows, stored)
+        self.assertEqual([r["date"] for r in out], [self.rows[2]["date"], self.rows[5]["date"], self.rows[6]["date"]])
+        self.assertTrue(all(r["close"] == 101.0 for r in out))
+        self.assertEqual(out[1], {"date": self.rows[5]["date"], "close": 101.0})   # 앞 거래일은 종가만 다시 확인
+        self.assertEqual(out[2]["high"], 110.0)
+
+    def test_missing_session_close_is_an_error_for_traded_stocks_only(self):
+        stored = {row["date"] for row in self.rows}
+        self.closes.clear()
+        with mock.patch.object(kr, "_is_etf", return_value=False):
+            with self.assertRaises(ValueError):
+                kr.daily_kr_rows("005930.KS", self.rows, stored)
+            self.rows[-1]["volume"] = 0.0      # 거래정지
+            self.assertEqual([r["close"] for r in kr.daily_kr_rows("005930.KS", self.rows, stored)], [104.0])
+        self.rows[-1]["volume"] = 10.0
+        with mock.patch.object(kr, "_is_etf", return_value=True):
+            self.assertEqual([r["close"] for r in kr.daily_kr_rows("475080.KS", self.rows, stored)], [104.0])
+
+    def test_during_the_session_the_current_price_is_kept(self):
+        self.pending.return_value = True
+        out = kr.daily_kr_rows("005930.KS", self.rows, {row["date"] for row in self.rows})
+        self.assertEqual(out[-1]["close"], 104.0)
+
+    def test_pending_until_the_closing_auction_is_final(self):
+        mock.patch.stopall()
+        at = lambda h, m: datetime(2026, 12, 21, h, m, tzinfo=KST)  # noqa: E731
+        self.assertTrue(kr.session_close_pending("2026-12-21", at(15, 35)))
+        self.assertFalse(kr.session_close_pending("2026-12-21", at(15, 40)))
+        self.assertFalse(kr.session_close_pending("2026-12-18", at(10, 0)))
+
+
+class HistoryTests(unittest.TestCase):
+    def test_adjusted_history_becomes_actual_prices(self):
+        ds = days(20)
+        rows = [{"date": d, "open": 90.0, "high": 99.0, "low": 81.0, "close": 90.0, "volume": 1.0} for d in ds]
+        listed = {d: (100.0, 100.0) for d in ds[1:]}     # 첫날은 목록에 없다 → 수정주가를 섞지 않고 뺀다
+        with mock.patch.object(kr, "fetch_listed_closes", return_value=listed), \
+             mock.patch.object(kr, "fetch_yahoo_kr_closes", return_value={"475080.KS": {d: 100.0 for d in ds}}):
+            out = kr.raw_kr_history_rows("475080.KS", rows)
+        self.assertEqual([r["date"] for r in out], ds[1:])
+        self.assertAlmostEqual(out[0]["close"], 100.0)
+        self.assertAlmostEqual(out[0]["high"], 110.0)
+
+    def test_foreign_rows_are_untouched(self):
+        rows = [{"date": "2026-03-02", "close": 1.0}]
+        self.assertIs(kr.raw_kr_history_rows("AAPL", rows), rows)
+
+
+class SnapshotSessionTests(unittest.TestCase):
+    def rows_at(self, *when):
+        class FakeDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(*when, tzinfo=tz)
+        stamp = datetime(*when, tzinfo=KST).timestamp() * 1000
+        payload = {"result": {"time": stamp, "areas": [{"datas": [{"cd": "005930", "nv": 186200, "ov": 1, "hv": 1, "lv": 1, "aq": 1}]}]}}
+        with mock.patch.object(sc, "datetime", FakeDatetime), mock.patch.object(sc, "naver_realtime", return_value=payload), \
+             mock.patch.object(sc, "source_ready", return_value=(True, 0)), mock.patch.object(sc, "record_source_success"):
+            fetched, missing = sc.fetch_naver_snapshots({"kr": ["005930.KS"]})
+        self.assertEqual((len(fetched), missing), (1, []))   # 받기는 해서 실행 기록·소스 점검은 이어진다
+        return fetched[0].recent
+
+    def test_evening_and_holiday_quotes_do_not_write_daily_rows(self):
+        self.assertEqual(len(self.rows_at(2026, 12, 21, 15, 59)), 1)
+        self.assertEqual(self.rows_at(2026, 12, 21, 16, 0), [])
+        self.assertEqual(self.rows_at(2026, 12, 25, 11, 0), [])   # 휴장일: 전날 저녁 가격이 온다
 
 
 class RepairPlanTests(unittest.TestCase):
-    """이미 잘못 나눈 행과 실제 종가가 섞인 표에서도 받은 그대로의 FDR 값으로 되짚는다."""
-
-    def setUp(self):
-        import scripts.repair_kr_raw_prices as repair
-        self.repair = repair
-        self.conn = sqlite3.connect(":memory:")
-        self.conn.row_factory = sqlite3.Row
-        self.addCleanup(self.conn.close)
-        self.conn.execute("CREATE TABLE daily_prices (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, adj_close REAL)")
-        self.conn.execute("""CREATE TABLE dividend_events (ticker TEXT, ex_date TEXT, pay_date TEXT, amount REAL,
-                             currency TEXT, source TEXT, fetched_at TEXT, declaration_date TEXT, record_date TEXT)""")
-        self.conn.execute("INSERT INTO dividend_events VALUES ('143850.KS', '2026-03-06', NULL, 10, 'KRW', 'kind', '', NULL, NULL)")
-        self.yahoo = {"143850.KS": {d: 100.0 for d in days(20)}}
-        for d in days(20):
-            fdr = 90.0 if d < "2026-03-06" else 100.0
-            if d < "2026-03-12":      # 전 기간 배율 하나(0.9)로 나눠 저장된 이력
-                row = (fdr / 0.9,) * 4 + (fdr,)
-            else:                     # 그 뒤 일배치가 넣은 실제 종가
-                row = (100.0,) * 4 + (None,)
-            self.conn.execute("INSERT INTO daily_prices VALUES ('143850.KS', ?, ?, ?, ?, ?, ?)", (d, *row))
-
-    def test_mixed_rows_are_restored_and_recent_rows_untouched(self):
-        result = self.repair.plan(self.conn, self.yahoo)
-        rows = {u[6]: u for u in result["changes"]["143850.KS"]}
-        self.assertEqual(sorted(rows), days(6, start=6))   # 03-06~03-11만 틀려 있었다
-        self.assertTrue(all(abs(value - 100.0) < 1e-9 for u in rows.values() for value in u[:4]))
-        self.conn.executemany(
-            "UPDATE daily_prices SET open=?, high=?, low=?, close=?, adj_close=? WHERE ticker=? AND date=?",
-            result["changes"]["143850.KS"])
-        self.assertEqual(self.repair.plan(self.conn, self.yahoo)["changes"], {})   # 다시 돌리면 0행
-
-    def test_months_off_counts_only_real_gaps(self):
-        yahoo = self.yahoo["143850.KS"]
-        self.assertEqual(self.repair.months_off({d: 100.2 for d in yahoo}, yahoo), 0)
-        self.assertEqual(self.repair.months_off({d: 103.0 for d in yahoo}, yahoo), 1)
-
-
-class CollectorHookTests(unittest.TestCase):
     def setUp(self):
         self.conn = sqlite3.connect(":memory:")
         self.conn.row_factory = sqlite3.Row
-        self.conn.execute("""CREATE TABLE dividend_events (ticker TEXT, ex_date TEXT, pay_date TEXT, amount REAL,
-                             currency TEXT, source TEXT, fetched_at TEXT, declaration_date TEXT, record_date TEXT)""")
-        self.conn.execute("INSERT INTO dividend_events VALUES ('475080.KS', '2026-03-04', '2026-03-06', 120, 'KRW', 'kind', '', NULL, NULL)")
         self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE TABLE daily_prices (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, adj_close REAL, volume REAL)")
+        self.conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL)")
 
-    def test_daily_window_drops_rows_before_ex_date(self):
-        rows = [{"date": d, "close": 1.0} for d in days(7)]
-        kept = kr.drop_rows_before_latest_ex_date(self.conn, "475080.KS", rows, "2026-03-07")
-        self.assertEqual([r["date"] for r in kept], ["2026-03-04", "2026-03-05", "2026-03-06", "2026-03-07"])
-        # 창 안에 배당락일이 없으면 그대로, 해외 종목은 손대지 않는다
-        self.assertEqual(kr.drop_rows_before_latest_ex_date(self.conn, "475080.KS", rows[4:], "2026-03-07"), rows[4:])
-        self.assertEqual(kr.drop_rows_before_latest_ex_date(self.conn, "AAPL", rows, "2026-03-07"), rows)
+    def put(self, day, close, volume=1.0, adj=None):
+        self.conn.execute("INSERT INTO daily_prices VALUES ('T.KS', ?, ?, ?, ?, ?, ?, ?)", (day, close, close, close, close, adj, volume))
 
-    def test_history_rows_fall_back_when_yahoo_missing(self):
-        rows = [{"date": "2026-03-02", "close": 9.0}]
-        with mock.patch.object(kr, "fetch_yahoo_kr_closes", return_value={"475080.KS": {}}):
-            self.assertIs(kr.raw_kr_history_rows(self.conn, "475080.KS", rows), rows)
+    def plan(self, listed, yahoo):
+        return repair.plan(self.conn, "T.KS", listed, yahoo, "1900-01-01", "2026-12-22")
 
-    def test_collectors_use_the_hooks(self):
-        src = (Path(__file__).resolve().parents[1] / "portfolio_core" / "collectors.py").read_text(encoding="utf-8")
-        self.assertIn("recent = _kr_recent_without_adjusted(ticker, recent, price_date)", src)
-        self.assertIn("return raw_kr_history_rows(conn, ticker, rows)", src)
+    def test_only_rows_where_two_sources_disagree_with_db_change(self):
+        ds = days(40)
+        for i, d in enumerate(ds):
+            self.put(d, 103.0 if 10 <= i < 20 else 100.0, volume=0.0 if i == 12 else 1.0)
+        listed, yahoo = {d: (100.0, 100.0) for d in ds}, {d: 100.0 for d in ds}
+        changes, held = self.plan(listed, yahoo)
+        self.assertEqual([row[5] for row in changes], [d for d in ds[10:20] if d != ds[12]])
+        self.assertEqual(held, [ds[12]])           # 거래정지일
+        self.assertTrue(all(abs(v - 100.0) < 1e-9 for row in changes for v in row[:4]))
+        self.conn.executemany("UPDATE daily_prices SET open=?, high=?, low=?, close=? WHERE ticker=? AND date=?", changes)
+        self.assertEqual(self.plan(listed, yahoo)[0], [])
+
+    def test_adjusted_rows_before_a_rights_issue_stay(self):
+        # 실제 120원을 야후·DB 모두 100원으로 조정한 구간: 실제 가격으로 바꾸면 가짜 급락이 생긴다
+        ds = days(40)
+        for d in ds:
+            self.put(d, 100.0)
+        listed = {d: ((120.0 if i < 20 else 100.0),) * 2 for i, d in enumerate(ds)}
+        self.assertEqual(self.plan(listed, {d: 100.0 for d in ds}), ([], []))
+
+
+class HealthTests(unittest.TestCase):
+    def test_alerts_only_when_several_tickers_are_off_on_one_day(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE tickers (ticker TEXT, category TEXT)")
+        conn.execute("CREATE TABLE daily_prices (ticker TEXT, date TEXT, close REAL)")
+        day = (datetime.now(KST).date() - timedelta(days=1)).isoformat()
+        names = [f"{i:06d}.KS" for i in range(6)]
+        for name in names:
+            conn.execute("INSERT INTO tickers VALUES (?, 'kr')", (name,))
+            conn.execute("INSERT INTO daily_prices VALUES (?, ?, 100)", (name, day))
+        yahoo = lambda off: lambda tickers, period: {t: {day: 101.0 if i < off else 100.0} for i, t in enumerate(tickers)}  # noqa: E731
+        self.assertEqual(health.kr_close_problems(conn, yahoo(3)), [])
+        self.assertIn("5종목", health.kr_close_problems(conn, yahoo(5))[0])
+        self.assertIn("야후 응답 없음", health.kr_close_problems(conn, lambda tickers, period: {})[0])
 
 
 if __name__ == "__main__":

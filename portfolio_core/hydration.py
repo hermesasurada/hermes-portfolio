@@ -18,8 +18,7 @@ from .tickers import asset_class
 def fetch_new_ticker_history(ticker: str, category: str, period: str = "10y") -> tuple[list[dict], str | None]:
     """신규 종목의 배당 이력 → 일봉 이력. (일봉 행, 배당 수집 오류)를 돌려준다.
 
-    등록(hydrate_ticker)과 일배치 백필이 함께 쓴다. 순서가 중요하다 — 한국 종목은 배당락일을 알아야 FDR 수정주가를
-    실제 종가로 되돌리고(kr_raw_prices), 신규 ETF의 배당 포함 수익률도 배당이 먼저 있어야 첫 계산부터 맞다."""
+    등록(hydrate_ticker)과 일배치 백필이 함께 쓴다. 배당을 먼저 받는다 — 신규 ETF의 배당 포함 수익률이 첫 계산부터 맞다."""
     dividend_error = None
     if category in ("kr", "overseas"):
         try:
