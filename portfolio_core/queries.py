@@ -106,7 +106,7 @@ TICKER_SEARCH_ALIASES = {
 def dividend_status_total_failure(status: str | None) -> bool:
     """모든 배당 소스가 실패했을 때만 실제 수집 실패로 본다.
 
-    상태는 ``yahoo0+stockanalysis_error(HTTPError)+nasdaq0``처럼 소스별
+    상태는 ``yahoo0+stockanalysis_error(HTTPError)+polygon0``처럼 소스별
     결과를 ``+``로 잇는다. 한 소스라도 정상 응답(데이터 0건 포함)이면 다른
     보조 소스의 부분 실패는 사용자 알림 대상이 아니다.
     """

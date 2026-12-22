@@ -38,6 +38,19 @@ class SegmentFactorTests(unittest.TestCase):
         self.assertAlmostEqual(f["2026-03-01"], 0.5)
         self.assertEqual(kr.segment_factors(db, {}, []), {d: 1.0 for d in db})
 
+    def test_latest_segment_is_raw_and_unknown_ex_dates_change_nothing(self):
+        # 03-05 배당락을 알면 앞 구간만, 모르면 전 기간을 중앙값 하나로 나누지 않고 그대로 둔다(2026-12-22)
+        raw = {d: 100.0 for d in days(10)}
+        db = {d: (90.0 if d < "2026-03-05" else 100.0) for d in raw}
+        known = kr.segment_factors(db, raw, ["2026-03-05"], latest_is_raw=True)
+        self.assertAlmostEqual(known["2026-03-04"], 0.9)
+        self.assertEqual(known["2026-03-10"], 1.0)
+        unknown = kr.segment_factors(db, raw, [], latest_is_raw=True)
+        self.assertEqual(set(unknown.values()), {1.0})
+        # 배당락 이튿날 등록: 마지막 구간이 얇아도 앞 구간 배율을 빌려 오늘 값을 부풀리지 않는다
+        thin = kr.segment_factors({d: (90.0 if d < "2026-03-10" else 100.0) for d in raw}, raw, ["2026-03-10"], latest_is_raw=True)
+        self.assertEqual(thin["2026-03-10"], 1.0)
+
     def test_unadjust_rows_divides_ohlc_and_keeps_adjusted_close(self):
         rows = [{"date": "2026-03-02", "open": 9.0, "high": 9.9, "low": 8.1, "close": 9.0, "adj_close": None},
                 {"date": "2026-03-03", "open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0, "adj_close": None}]
@@ -46,6 +59,44 @@ class SegmentFactorTests(unittest.TestCase):
         self.assertAlmostEqual(out[0]["high"], 11.0)
         self.assertEqual(out[0]["adj_close"], 9.0)
         self.assertIs(out[1], rows[1])   # 배율 1이면 그대로
+
+
+class RepairPlanTests(unittest.TestCase):
+    """이미 잘못 나눈 행과 실제 종가가 섞인 표에서도 받은 그대로의 FDR 값으로 되짚는다."""
+
+    def setUp(self):
+        import scripts.repair_kr_raw_prices as repair
+        self.repair = repair
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.row_factory = sqlite3.Row
+        self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE TABLE daily_prices (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, adj_close REAL)")
+        self.conn.execute("""CREATE TABLE dividend_events (ticker TEXT, ex_date TEXT, pay_date TEXT, amount REAL,
+                             currency TEXT, source TEXT, fetched_at TEXT, declaration_date TEXT, record_date TEXT)""")
+        self.conn.execute("INSERT INTO dividend_events VALUES ('143850.KS', '2026-03-06', NULL, 10, 'KRW', 'kind', '', NULL, NULL)")
+        self.yahoo = {"143850.KS": {d: 100.0 for d in days(20)}}
+        for d in days(20):
+            fdr = 90.0 if d < "2026-03-06" else 100.0
+            if d < "2026-03-12":      # 전 기간 배율 하나(0.9)로 나눠 저장된 이력
+                row = (fdr / 0.9,) * 4 + (fdr,)
+            else:                     # 그 뒤 일배치가 넣은 실제 종가
+                row = (100.0,) * 4 + (None,)
+            self.conn.execute("INSERT INTO daily_prices VALUES ('143850.KS', ?, ?, ?, ?, ?, ?)", (d, *row))
+
+    def test_mixed_rows_are_restored_and_recent_rows_untouched(self):
+        result = self.repair.plan(self.conn, self.yahoo)
+        rows = {u[6]: u for u in result["changes"]["143850.KS"]}
+        self.assertEqual(sorted(rows), days(6, start=6))   # 03-06~03-11만 틀려 있었다
+        self.assertTrue(all(abs(value - 100.0) < 1e-9 for u in rows.values() for value in u[:4]))
+        self.conn.executemany(
+            "UPDATE daily_prices SET open=?, high=?, low=?, close=?, adj_close=? WHERE ticker=? AND date=?",
+            result["changes"]["143850.KS"])
+        self.assertEqual(self.repair.plan(self.conn, self.yahoo)["changes"], {})   # 다시 돌리면 0행
+
+    def test_months_off_counts_only_real_gaps(self):
+        yahoo = self.yahoo["143850.KS"]
+        self.assertEqual(self.repair.months_off({d: 100.2 for d in yahoo}, yahoo), 0)
+        self.assertEqual(self.repair.months_off({d: 103.0 for d in yahoo}, yahoo), 1)
 
 
 class CollectorHookTests(unittest.TestCase):

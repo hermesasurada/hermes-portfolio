@@ -76,7 +76,7 @@ class FeedScheduleTests(unittest.TestCase):
                     "VALUES (?, ?, 'US', ?, '2026-01-01', 'overseas')",
                     (ticker, ticker, "JPY" if ticker == self.japan else "USD"),
                 )
-                status = "yahoo+sa_paydate" if ticker == self.japan else "yahoo+stockanalysis+nasdaq0+polygon"
+                status = "yahoo+sa_paydate" if ticker == self.japan else "yahoo+stockanalysis+polygon"
                 full = "2026-12-01 07:19:48" if ticker == self.overdue else YESTERDAY_RUN
                 conn.execute(
                     "INSERT INTO ticker_dividend_cache (ticker, fetched_at, status, full_fetched_at) VALUES (?, ?, ?, ?)",
@@ -112,7 +112,7 @@ class FeedScheduleTests(unittest.TestCase):
 
         def fake_fetch(ticker, _name):
             fetched.append(ticker)
-            return [], "yahoo+stockanalysis+nasdaq0+polygon" if ticker != self.japan else "yahoo+sa_paydate"
+            return [], "yahoo+stockanalysis+polygon" if ticker != self.japan else "yahoo+sa_paydate"
 
         feed_mock = mock.Mock(side_effect=feed) if isinstance(feed, Exception) else mock.Mock(return_value=feed)
         with mock.patch.object(dividend_refresh, "_polygon_api_key", return_value="key"), \
@@ -151,11 +151,61 @@ class FeedScheduleTests(unittest.TestCase):
     def test_source_errors_are_retried_regardless_of_feed(self):
         with connect() as conn:
             conn.execute(
-                "UPDATE ticker_dividend_cache SET status = 'yahoo+stockanalysis+nasdaq0+polygon_error(HTTPError)' WHERE ticker = ?",
+                "UPDATE ticker_dividend_cache SET status = 'yahoo+stockanalysis+polygon_error(HTTPError)' WHERE ticker = ?",
                 (self.unchanged,),
             )
             conn.commit()
         self.assertIn(self.unchanged, self.run_refresh(self.feed))
+
+    def test_supplementary_source_error_waits_for_the_weekly_slot(self):
+        # 피드가 확인해 주는 종목은 StockAnalysis 실패만으로 매일 다시 받지 않는다(2026-12-22 나스닥 누적 사고)
+        with connect() as conn:
+            conn.execute(
+                "UPDATE ticker_dividend_cache SET status = 'yahoo+stockanalysis_error(TimeoutError)+polygon' WHERE ticker = ?",
+                (self.unchanged,),
+            )
+            conn.commit()
+        self.assertNotIn(self.unchanged, self.run_refresh(self.feed))
+        # 피드를 못 받은 날은 예전처럼 다시 받는다
+        self.assertIn(self.unchanged, self.run_refresh(RuntimeError("feed down")))
+
+    def test_source_is_skipped_after_consecutive_timeouts(self):
+        calls: list[str] = []
+
+        def slow(ticker):
+            calls.append(ticker)
+            raise TimeoutError("The read operation timed out")
+
+        dividend_sources.reset_source_timeouts()
+        self.addCleanup(dividend_sources.reset_source_timeouts)
+        limit = dividend_sources.SOURCE_TIMEOUT_LIMIT
+        statuses: list[str] = []
+        for index in range(limit + 3):
+            dividend_sources._collect_source(f"T{index}", "stockanalysis", slow, {}, statuses)
+        self.assertEqual(len(calls), limit)
+        self.assertEqual(statuses[-1], "stockanalysis_error(SourceSkipped)")   # 실패로 남아 다음 차례에 다시 묻는다
+        dividend_sources._collect_source("T", "polygon", lambda _t: [], {}, statuses)   # 다른 소스는 그대로
+        self.assertEqual(statuses[-1], "polygon0")
+
+    def test_answer_or_other_error_resets_the_timeout_streak(self):
+        import urllib.error
+        dividend_sources.reset_source_timeouts()
+        self.addCleanup(dividend_sources.reset_source_timeouts)
+        ask = dividend_sources._ask_source
+
+        def fail(exc):
+            def inner():
+                raise exc
+            return inner
+
+        for _ in range(3):
+            for _ in range(dividend_sources.SOURCE_TIMEOUT_LIMIT - 1):
+                with self.assertRaises(urllib.error.URLError):
+                    ask("kind", fail(urllib.error.URLError(TimeoutError("timed out"))))
+            self.assertEqual(ask("kind", lambda: "ok"), "ok")
+        with self.assertRaises(ValueError):
+            ask("kind", fail(ValueError("bad page")))
+        self.assertEqual(dividend_sources._source_timeouts["kind"], 0)
 
     def test_slots_spread_tickers_over_the_week(self):
         tickers = [f"T{index}" for index in range(700)]

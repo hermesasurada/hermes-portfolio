@@ -1,5 +1,5 @@
 """공용 날짜/값 헬퍼 — 여러 모듈에 똑같이 복제돼 있던 것만 모음.
-(사이트별 포맷 파서 _date_from_us_text 등은 중복이 아니라 각 모듈에 그대로 둔다.)"""
+(사이트별 포맷 파서 _amount_from_text 등은 중복이 아니라 각 모듈에 그대로 둔다.)"""
 from __future__ import annotations
 
 import math

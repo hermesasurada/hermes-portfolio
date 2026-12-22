@@ -91,7 +91,7 @@
 - RSI 칸 높이는 가격 칸의 보조(모바일 126·PC 67). 끝 눈금이 30·50·70과 15 이내면 숫자 생략, 현재값 표시와 겹치는 눈금 숫자도 생략.
 
 ## 데이터 정합성 (backend)
-- `daily_prices.close`는 raw 종가(`auto_adjust=False`). **한국 종목도 실제 종가**(2026-12-01): FDR(네이버)은 과거를 분배금·배당 반영 수정주가로 주므로 `kr_raw_prices`가 되돌린다 — 이력 백필(`fetch_history_rows`)은 야후 원래 종가와의 비율을 배당락일 구간별 중앙값으로 구해 나누고(야후는 하루 밀린 날이 섞여 값을 직접 쓰지 않는다), 일배치(최근 7일 재저장)는 창 안 배당락일 이전 행을 버린다. 일괄 보정은 `scripts/repair_kr_raw_prices.py`(기본 dry-run, 다시 돌리면 0행). 테스트 `test_kr_raw_prices.py`. 분할 보정은 `stock_splits` 비율로 옛 스케일 연속 구간만. 스파이크 가드는 '튀었다 복귀'만 제거, 이력 맨 앞 1~5행 다른 스케일은 제거, 스케일 변화 뒤에도 검사 계속. 분할 보정은 거래량(×)·adj_close(÷)도 맞춘다.
+- `daily_prices.close`는 raw 종가(`auto_adjust=False`). **한국 종목도 실제 종가**(2026-12-01): FDR(네이버)은 과거를 분배금·배당 반영 수정주가로 주므로 `kr_raw_prices`가 되돌린다 — 이력 백필(`fetch_history_rows`)은 야후 원래 종가와의 비율을 배당락일 구간별 중앙값으로 구해 나누고(야후는 하루 밀린 날이 섞여 값을 직접 쓰지 않는다), 일배치(최근 7일 재저장)는 창 안 배당락일 이전 행을 버린다. 배당락일을 알아야 구간을 나누므로 신규 종목은 **배당 → 일봉** 순서로만 받는다(`hydration.fetch_new_ticker_history`, 등록·일배치 백필 공용), 마지막 배당락일 뒤 구간은 배율 1로 못 박는다(`latest_is_raw`). 보정은 `scripts/repair_kr_raw_prices.py --ticker …`(기본 dry-run, 받은 그대로의 FDR 값(adj_close)에서 되짚음, 야후와 더 어긋나는 종목이 있으면 적용 거부). 테스트 `test_kr_raw_prices.py`. 분할 보정은 `stock_splits` 비율로 옛 스케일 연속 구간만. 스파이크 가드는 '튀었다 복귀'만 제거, 이력 맨 앞 1~5행 다른 스케일은 제거, 스케일 변화 뒤에도 검사 계속. 분할 보정은 거래량(×)·adj_close(÷)도 맞춘다.
 - 분할 조회는 야후 `period=max`. 갓 상장 종목은 야후가 max를 거부하고 yfinance가 AttributeError를 내므로 1년 창으로 다시 보고 '분할 없음'일 때만 받아들인다(2026-11-20 ANT, `fetch_yahoo_stock_splits`). 테스트 `test_split_fetch_new_listing.py`.
 - 야후가 분할 없이 가격만 바꾼 경우(1321.T) `stock_splits`에 `source='manual'`로 넣는다. 수동 분할은 야후 배당에도 적용되고 야후 갱신이 지우지 않는다.
 - 배당 중복 병합(`dedupe_dividend_event_rows`): 교차통화, 이종 출처 같은 금액, **같은 출처라도 금액·지급일 같고 3일 이내**, 5일 이내 정수배 분할 미반영 사본. 저장이 아니라 읽을 때 거른다.

@@ -1,5 +1,4 @@
 """2026-10-30 무결성 점검 후속 수정 — 수집·가공 단계의 재발 방지 테스트."""
-import io
 import sqlite3
 import sys
 import unittest
@@ -75,21 +74,6 @@ class DividendHistoryLogicTests(unittest.TestCase):
 
 
 class SourceGuardTests(unittest.TestCase):
-    def test_nasdaq_noncash_distribution_is_dropped(self):
-        payload = {"data": {"dividends": {"rows": [
-            {"exOrEffDate": "08/14/2026", "amount": "$0.70", "type": "Cash", "paymentDate": "09/04/2026"},
-            {"exOrEffDate": "06/29/2026", "amount": "$110.505", "type": "Cash", "paymentDate": "06/29/2026"},
-            {"exOrEffDate": "05/15/2026", "amount": "$1.19", "type": "Cash", "paymentDate": "06/05/2026"},
-            {"exOrEffDate": "02/27/2026", "amount": "$1.19", "type": "Cash", "paymentDate": "03/13/2026"},
-        ]}}}
-        class Resp(io.BytesIO):
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-        import json
-        with mock.patch.object(ds.urllib.request, "urlopen", return_value=Resp(json.dumps(payload).encode())):
-            amounts = sorted(e["amount"] for e in ds._fetch_nasdaq_dividends("HON"))
-        self.assertEqual(amounts, [0.7, 1.19, 1.19])
-
     def test_calendar_duplicate_of_confirmed_dividend_is_dropped(self):
         events = {
             "2026-11-10": {"ex_date": "2026-11-10", "amount": 1.16, "source": "polygon"},

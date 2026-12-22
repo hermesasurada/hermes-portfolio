@@ -492,12 +492,12 @@ def test_dividend_yield_from_run_rate():
 
 def test_dividend_status_alerts_only_when_every_source_failed():
     assert dividend_status_total_failure(
-        "yahoo_error(TimeoutError)+stockanalysis_error(HTTPError)+nasdaq_error(HTTPError)"
+        "yahoo_error(TimeoutError)+stockanalysis_error(HTTPError)+polygon_error(HTTPError)"
     )
     assert not dividend_status_total_failure(
-        "yahoo0+stockanalysis_error(HTTPError)+nasdaq0+polygon0"
+        "yahoo0+stockanalysis_error(HTTPError)+polygon0"
     )
-    assert not dividend_status_total_failure("yahoo+nasdaq_error(HTTPError)")
+    assert not dividend_status_total_failure("yahoo+stockanalysis_error(HTTPError)")
     assert not dividend_status_total_failure(None)
 
 

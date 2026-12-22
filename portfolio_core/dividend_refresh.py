@@ -11,7 +11,6 @@ from .dividend_sources import (
     _fetch_dividends,
     _kind_attempt_due,
     _kr_history_attempt_due,
-    _nasdaq_attempt_due,
     _now_text,
     _opendart_attempt_due,
     _polygon_api_key,
@@ -20,6 +19,7 @@ from .dividend_sources import (
     _kr_dividend_candidate,
     _stockanalysis_attempt_due,
     fetch_polygon_recent_declarations,
+    reset_source_timeouts,
 )
 from .dividend_pipeline import normalize_dividend_events
 from .sa_dividends import PROVISIONAL_SOURCES, drop_superseded
@@ -100,6 +100,7 @@ def refresh_dividend_events(tickers: list[str], *, use_feed: bool = True) -> Non
     if not clean_tickers:
         return
     now = _now_text()
+    reset_source_timeouts()
     # 미국(Polygon) 종목은 선언 피드로 매일 전 종목을 확인하고, 종목별 수집은 바뀐 종목과 그날 차례인 종목만 한다
     # (dividend_sources의 POLYGON_FEED_DAYS 설명). 피드를 못 받으면 예전처럼 전 종목을 종목별로 받는다.
     polygon_tickers = (
@@ -145,9 +146,10 @@ def refresh_dividend_events(tickers: list[str], *, use_feed: bool = True) -> Non
         confirmed = []   # 피드에 새 선언이 없고 전체 재수집 차례도 아닌 Polygon 종목 — 확인 시각만 갱신
         for ticker in clean_tickers:
             status = statuses.get(ticker)
+            # 보조 소스(StockAnalysis) 실패만으로는 피드가 확인해 주는 미국 종목을 다시 받지 않는다 — 다음 요일 차례에
+            # 함께 받는다. 실패할 때마다 due로 올리면 매일 그날 차례(1/7)가 더해져 빠지지 않는다(2026-12-22, 나스닥).
             if (
-                _stockanalysis_attempt_due(ticker, status)
-                or _nasdaq_attempt_due(ticker, status)
+                (ticker not in feed_scope and _stockanalysis_attempt_due(ticker, status))
                 or _kind_attempt_due(ticker, status)
                 or _kr_history_attempt_due(ticker, status)
                 or _polygon_attempt_due(ticker, status)

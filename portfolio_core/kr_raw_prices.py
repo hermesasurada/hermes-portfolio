@@ -51,11 +51,18 @@ def segment_factors(
     db_closes: dict[str, float],
     yahoo_closes: dict[str, float],
     ex_dates: Iterable[str],
+    *,
+    latest_is_raw: bool = False,
 ) -> dict[str, float]:
     """날짜별 수정 배율 f(DB 종가 = 실제 종가 × f). 배당락일로 나눈 구간마다 DB/야후 비율의 중앙값.
 
     겹치는 날이 적은 구간은 가장 가까운 뒤 구간(없으면 앞 구간) 배율을 쓴다 — 수정 배율은 뒤로 갈수록 1에
     가까워지므로 뒤 구간이 더 보수적이다. 겹치는 날이 하나도 없으면 1.0(고치지 않음).
+
+    latest_is_raw: FDR에서 막 받은(또는 받은 그대로 남긴) 값이면 참 — 마지막 배당락일 뒤는 깎이지 않은 실제
+    종가이므로 그 구간 배율을 1로 못 박는다. 배당락일을 하나도 모르는 종목은 전 기간이 한 구간이라 아무것도
+    고치지 않는다(2026-12-22: 배당보다 가격을 먼저 받은 신규 ETF 7종목이 전 기간 배율 하나로 나뉘어 과거가
+    최대 9% 부풀고, 이어 붙인 날 가짜 급락이 생겼다).
     """
     bounds = sorted(set(ex_dates))
     segment = lambda day: bisect.bisect_right(bounds, day)  # noqa: E731 — 배당락일 당일부터 새 구간
@@ -65,6 +72,8 @@ def segment_factors(
         if close and raw and close > 0 and raw > 0:
             samples.setdefault(segment(day), []).append(close / raw)
     medians = {key: statistics.median(values) for key, values in samples.items() if len(values) >= MIN_SEGMENT_SAMPLES}
+    if latest_is_raw and db_closes:
+        medians[segment(max(db_closes))] = 1.0
     ordered = sorted(medians)
     out: dict[str, float] = {}
     for day in db_closes:
@@ -137,7 +146,7 @@ def raw_kr_history_rows(conn: sqlite3.Connection | None, ticker: str, rows: list
         return rows
     ex_dates = kr_ex_dates(conn, ticker) if conn is not None else []
     db_closes = {str(row["date"]): float(row["close"]) for row in rows if row.get("close")}
-    return unadjust_rows(rows, segment_factors(db_closes, yahoo_closes, ex_dates))
+    return unadjust_rows(rows, segment_factors(db_closes, yahoo_closes, ex_dates, latest_is_raw=True))
 
 
 def drop_rows_before_latest_ex_date(conn: sqlite3.Connection | None, ticker: str, rows: list[dict], today: str) -> list[dict]:

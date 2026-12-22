@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from portfolio_core.collectors import (
     CollectedPrice,
-    fetch_history_rows,
     fetch_kr_earnings_date,
     fetch_price,
     fetch_yahoo_earnings_date,
@@ -30,6 +29,7 @@ from portfolio_core.dividend_history import refresh_dividend_growth_cache
 from portfolio_core.dividend_streaks import refresh_dividend_streaks
 from portfolio_core.performance_snapshots import rebuild_account_snapshots
 from portfolio_core.fundamentals import fetch_fundamentals
+from portfolio_core.hydration import fetch_new_ticker_history
 from portfolio_core.price_store import (
     earnings_update_due_tickers,
     history_backfill_status,
@@ -69,10 +69,12 @@ def backfill_new_tickers(categories: list[str], tickers: list[str] | None) -> tu
         if already or count >= HISTORY_BACKFILL_MIN_ROWS:
             continue
         try:
-            rows = fetch_history_rows(category, ticker)
+            rows, dividend_error = fetch_new_ticker_history(ticker, category)
         except Exception as exc:
             print(f"  x {ticker} backfill: {exc}")
             continue
+        if dividend_error:
+            print(f"  x {ticker} backfill dividends: {dividend_error}")
         if not rows:
             continue
         source = "fdr-backfill" if category == "kr" else "upbit-backfill" if category == "crypto" else "yf-backfill"

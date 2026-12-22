@@ -15,6 +15,20 @@ from .ticker_lookup import normalize_lookup_ticker
 from .tickers import asset_class
 
 
+def fetch_new_ticker_history(ticker: str, category: str, period: str = "10y") -> tuple[list[dict], str | None]:
+    """신규 종목의 배당 이력 → 일봉 이력. (일봉 행, 배당 수집 오류)를 돌려준다.
+
+    등록(hydrate_ticker)과 일배치 백필이 함께 쓴다. 순서가 중요하다 — 한국 종목은 배당락일을 알아야 FDR 수정주가를
+    실제 종가로 되돌리고(kr_raw_prices), 신규 ETF의 배당 포함 수익률도 배당이 먼저 있어야 첫 계산부터 맞다."""
+    dividend_error = None
+    if category in ("kr", "overseas"):
+        try:
+            refresh_dividend_events([ticker], use_feed=False)
+        except Exception as exc:
+            dividend_error = str(exc)
+    return fetch_history_rows(category, ticker, period=period), dividend_error
+
+
 def hydrate_ticker(ticker: str, years: int = 10) -> dict:
     ticker = normalize_lookup_ticker(ticker)
     result = {
@@ -38,17 +52,12 @@ def hydrate_ticker(ticker: str, years: int = 10) -> dict:
     except Exception as exc:
         result["stock_splits_error"] = str(exc)
 
-    if category in ("kr", "overseas"):
-        try:
-            # 배당 이력을 총수익·펀더멘털 계산보다 먼저 받아야 신규 ETF·종목의
-            # 배당 포함 수익률과 이력 기반 배당수익률이 등록 직후부터 반영된다.
-            refresh_dividend_events([ticker], use_feed=False)
-            result["dividends"] = True
-        except Exception as exc:
-            result["dividends_error"] = str(exc)
-
     try:
-        rows = fetch_history_rows(category, ticker, period=f"{years}y")
+        rows, dividend_error = fetch_new_ticker_history(ticker, category, period=f"{years}y")
+        if dividend_error:
+            result["dividends_error"] = dividend_error
+        else:
+            result["dividends"] = category in ("kr", "overseas")
         source = "fdr-history" if category == "kr" else "upbit-history" if category == "crypto" else "yf-history"
         if rows:
             result["history_rows"] = save_daily_prices(ticker, rows, source)

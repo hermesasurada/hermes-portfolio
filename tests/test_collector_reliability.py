@@ -181,6 +181,19 @@ class HydrationOrderTests(unittest.TestCase):
         self.assertEqual(res["stock_splits"], 1)
         self.assertEqual(res["history_rows"], 1)
 
+    def test_daily_backfill_fetches_dividends_before_history(self):
+        import collect_prices
+        order: list[str] = []
+        with mock.patch.object(collect_prices, "load_watch", return_value={"kr": ["458260.KS"]}), \
+             mock.patch.object(collect_prices, "history_backfill_status", return_value={}), \
+             mock.patch.object(collect_prices, "save_daily_prices", return_value=1), \
+             mock.patch.object(hydration, "refresh_dividend_events", side_effect=lambda *a, **k: order.append("dividends")), \
+             mock.patch.object(hydration, "fetch_history_rows",
+                               side_effect=lambda *a, **k: order.append("history") or [{"date": "2026-12-14", "close": 1.0}]):
+            saved, backfilled = collect_prices.backfill_new_tickers(["kr"], None)
+        self.assertEqual(order, ["dividends", "history"])
+        self.assertEqual((saved, backfilled), (1, ["458260.KS"]))
+
     def test_non_equity_categories_skip_dividend_hydration(self):
         with mock.patch.object(hydration, "refresh_stock_splits", return_value={}), \
              mock.patch.object(hydration, "refresh_dividend_events") as mock_div, \

@@ -24,12 +24,6 @@ from .tickers import normalize_yfinance_symbol, ticker_currency
 # 아직 신선하다고 걸러져 하루 걸러 한 번만 실제로 수집됐다(2026-11-17~12-12 로그: 07:19 종료와 08:45 종료가 번갈아).
 # 실적일(collect_prices --earnings-max-age-hours, 2026-11-25)과 같은 12시간으로 맞춘다.
 DIVIDEND_CACHE_HOURS = 12
-NASDAQ_HEADERS = {
-    "Accept": "application/json, text/plain, */*",
-    "Origin": "https://www.nasdaq.com",
-    "Referer": "https://www.nasdaq.com/",
-    "User-Agent": BROWSER_USER_AGENT,
-}
 KIND_USER_AGENT = BROWSER_USER_AGENT
 STOCKANALYSIS_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -48,15 +42,6 @@ _today = today_kst
 _now_text = now_kst_text
 _date_text = to_iso_text
 _float_value = positive_float
-
-
-def _date_from_us_text(value: str | None) -> str | None:
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value.strip(), "%m/%d/%Y").strftime("%Y-%m-%d")
-    except ValueError:
-        return None
 
 
 def _date_from_short_month_text(value: str | None) -> str | None:
@@ -116,7 +101,7 @@ def _cache_due(fetched_at: str | None) -> bool:
 
 # ── Polygon.io (미국 배당 권위 소스) ────────────────────────────────────────
 # 무료 티어 분당 5콜 제한이라 호출을 자체 스로틀링한다. 선언일·기준일·미래
-# 확정분까지 제공해 yahoo/stockanalysis/nasdaq 조합보다 풍부.
+# 확정분까지 제공해 yahoo/stockanalysis 조합보다 풍부.
 POLYGON_ENV_PATH = Path.home() / ".hermes" / "polygon.env"
 POLYGON_MAX_PER_MIN = 5
 POLYGON_DIVIDENDS_URL = "https://api.polygon.io/v3/reference/dividends"
@@ -262,10 +247,6 @@ def fetch_polygon_list_date(ticker: str) -> tuple[str | None, str]:
     return (list_date, "ok") if len(list_date) == 10 else (None, "none")
 
 
-def _nasdaq_candidate(ticker: str) -> bool:
-    return ticker_currency(ticker) == "USD" and "." not in ticker
-
-
 # StockAnalysis는 해외 거래소도 /quote/{거래소}/{코드}/ 경로로 배당 이력을 준다.
 # yfinance 이력이 주지 않는 **지급일**이 여기엔 들어 있다(닌텐도 중간배당 실측:
 # 2025-09-29 배당락 → 2025-12-01 지급. 관례 추정(+3개월 말일)은 12-30으로 4주 틀렸다).
@@ -295,10 +276,6 @@ def _kr_dividend_candidate(ticker: str) -> bool:
     return ticker_currency(ticker) == "KRW" and ticker.upper().endswith(KOREAN_SUFFIXES)
 
 
-def _nasdaq_attempt_due(ticker: str, status: str | None) -> bool:
-    return _nasdaq_candidate(ticker) and _source_attempt_due("nasdaq", status)
-
-
 def _stockanalysis_attempt_due(ticker: str, status: str | None) -> bool:
     return _stockanalysis_candidate(ticker) and _source_attempt_due("stockanalysis", status)
 
@@ -309,49 +286,6 @@ def _opendart_attempt_due(ticker: str, status: str | None) -> bool:
 
 def _kr_history_attempt_due(ticker: str, status: str | None) -> bool:
     return _kr_dividend_candidate(ticker) and _source_attempt_due("kr_history", status)
-
-
-NASDAQ_NONCASH_MULTIPLE = 40
-
-
-def _fetch_nasdaq_dividends(ticker: str) -> list[dict]:
-    url = f"https://api.nasdaq.com/api/quote/{ticker}/dividends?assetclass=stocks"
-    headers = {
-        **NASDAQ_HEADERS,
-        "Referer": f"https://www.nasdaq.com/market-activity/stocks/{ticker.lower()}/dividend-history",
-    }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
-    rows = (((payload.get("data") or {}).get("dividends") or {}).get("rows") or [])
-    events = []
-    amounts = sorted(
-        value for value in (_amount_from_text(row.get("amount")) for row in rows) if value and value > 0
-    )
-    typical = amounts[len(amounts) // 2] if amounts else None
-    for row in rows:
-        ex_date = _date_from_us_text(row.get("exOrEffDate"))
-        amount = _amount_from_text(row.get("amount"))
-        if not ex_date or amount is None:
-            continue
-        dividend_type = str(row.get("type") or "").lower()
-        if dividend_type and "cash" not in dividend_type:
-            continue
-        # 분사 분배(HON 2026-06-29 110.505달러 = 항공 사업 주식 가치)를 'Cash'로 적어 준다 —
-        # 통상 배당의 40배가 넘는 건은 현금배당이 아니다(2026-10-30). 특별배당은 그 안에 든다(COST 15×).
-        if typical and amount > NASDAQ_NONCASH_MULTIPLE * typical:
-            continue
-        events.append(
-            {
-                "ticker": ticker,
-                "ex_date": ex_date,
-                "pay_date": _date_from_us_text(row.get("paymentDate")),
-                "amount": amount,
-                "currency": row.get("currency") or "USD",
-                "source": "nasdaq",
-            }
-        )
-    return events
 
 
 # ── KRX KIND: 한국 ETF 분배금 (SEIBRO 대체) ──────────────────────────────────
@@ -648,10 +582,44 @@ def _fetch_yahoo_dividends(ticker: str) -> list[dict]:
     return list(events.values())
 
 
+# 한 실행에서 연달아 이만큼 시간 초과된 소스는 그 실행 동안 묻지 않는다. 종목마다 12초씩 기다리면 수백 종목에서
+# 한 시간이 넘는다(2026-12-17~22 나스닥 API가 응답을 멈춰 배당 배치가 24분 → 78분으로 늘었다).
+SOURCE_TIMEOUT_LIMIT = 5
+_source_timeouts: dict[str, int] = {}
+
+
+class SourceSkipped(Exception):
+    """연속 시간 초과로 이번 실행에서 건너뛴 소스."""
+
+
+def reset_source_timeouts() -> None:
+    """배치·등록 실행을 시작할 때 부른다(웹 서버는 오래 떠 있어 지난 실행의 실패가 남는다)."""
+    _source_timeouts.clear()
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    reason = getattr(exc, "reason", None)
+    return isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "timeout" in type(exc).__name__.lower()
+
+
+def _ask_source(source: str, fetch, *args):
+    """소스 하나를 부른다. 연속 시간 초과를 세고, 한도를 넘은 소스는 부르지 않고 SourceSkipped를 올린다."""
+    if _source_timeouts.get(source, 0) >= SOURCE_TIMEOUT_LIMIT:
+        raise SourceSkipped(f"{SOURCE_TIMEOUT_LIMIT} timeouts in a row")
+    try:
+        result = fetch(*args)
+    except Exception as exc:
+        _source_timeouts[source] = _source_timeouts.get(source, 0) + 1 if _is_timeout(exc) else 0
+        raise
+    _source_timeouts[source] = 0
+    return result
+
+
 def _source_error(source: str, ticker: str, exc: Exception) -> str:
     """소스별 수집 실패를 상태문자열+로그 한 줄로 남긴다 (launchd 로그로 추적 가능).
     상태는 'xxx_error(TypeName)' 형태 — 진단의 LIKE '%_error%' 매칭 유지."""
-    print(f"[dividends] {ticker} {source} failed: {type(exc).__name__}: {exc}")
+    if not isinstance(exc, SourceSkipped):   # 건너뛴 종목마다 줄을 남기지 않는다 — 앞선 시간 초과 줄이 이유다
+        print(f"[dividends] {ticker} {source} failed: {type(exc).__name__}: {exc}")
     return f"{source}_error({type(exc).__name__})"
 
 
@@ -663,7 +631,7 @@ def _collect_source(
     sources: list[str],
 ) -> None:
     try:
-        fetched = fetcher(ticker)
+        fetched = _ask_source(label, fetcher, ticker)
         sources.append(label if fetched else f"{label}0")
         for event in fetched:
             if event.get("ex_date"):
@@ -681,7 +649,7 @@ def _apply_stockanalysis_pay_dates(
     이미 지급일이 있는 회차(야후 캘린더가 준 다가올 1건 등)는 덮어쓰지 않는다.
     """
     try:
-        fetched = _fetch_stockanalysis_dividends(ticker)
+        fetched = _ask_source("stockanalysis", _fetch_stockanalysis_dividends, ticker)
     except Exception as exc:
         sources.append(_source_error("sa_paydate", ticker, exc))
         return
@@ -733,7 +701,7 @@ def _fetch_dividends(ticker: str, name: str | None = None) -> tuple[list[dict], 
         opendart_ex_dates: list[date] = []
         if is_opendart_candidate(ticker):
             try:
-                opendart_events = fetch_opendart_dividends(ticker)
+                opendart_events = _ask_source("opendart", fetch_opendart_dividends, ticker)
                 sources.append("opendart" if opendart_events else "opendart0")
                 for event in opendart_events:
                     if event.get("ex_date"):
@@ -749,7 +717,7 @@ def _fetch_dividends(ticker: str, name: str | None = None) -> tuple[list[dict], 
         # opendart와 ±4일 내 겹치지 않는 ex_date만 덮어쓴다.
         kind_ex_dates: list[date] = []
         try:
-            kind_events = _fetch_kind_etf_dividends(ticker, name)
+            kind_events = _ask_source("kind", _fetch_kind_etf_dividends, ticker, name)
             sources.append("kind" if kind_events else "kind0")
             for event in kind_events:
                 ex = event.get("ex_date")
@@ -764,7 +732,7 @@ def _fetch_dividends(ticker: str, name: str | None = None) -> tuple[list[dict], 
 
         try:
             history_events = [
-                event for event in _fetch_yahoo_dividends(ticker)
+                event for event in _ask_source("yahoo", _fetch_yahoo_dividends, ticker)
                 if event.get("source") == "yf-history" and event.get("amount") is not None
             ]
             sources.append("kr_history" if history_events else "kr_history0")
@@ -785,9 +753,6 @@ def _fetch_dividends(ticker: str, name: str | None = None) -> tuple[list[dict], 
         _collect_source(ticker, "stockanalysis", _fetch_stockanalysis_dividends, events, sources)
     elif _stockanalysis_exchange(ticker):
         _apply_stockanalysis_pay_dates(ticker, events, sources)
-
-    if _nasdaq_candidate(ticker):
-        _collect_source(ticker, "nasdaq", _fetch_nasdaq_dividends, events, sources)
 
     # Polygon: 권위 소스이므로 마지막에 같은 ex_date를 덮어써 선언일/기준일/미래
     # 확정분까지 채운다. (분당 5콜 스로틀은 _fetch_polygon_dividends 내부 처리)
