@@ -11,6 +11,7 @@ from datetime import datetime
 from functools import lru_cache
 from urllib.parse import quote
 
+from .constants import FX_TICKERS
 from .paths import KST
 from .tickers import asset_class, display_name, is_korean_stock_ticker, kr_ticker_code, normalize_yfinance_symbol
 
@@ -43,6 +44,8 @@ YFINANCE_PROFILE_FIELDS = {
     "current_ratio": "currentRatio",
     "expense_ratio": "netExpenseRatio",   # ETF 운용보수(% 단위 그대로, 0.18 = 0.18%)
 }
+
+CROSS_CURRENCY_INPUTS_KEY = "_cross_currency_inputs"
 
 
 def dividend_yield_from_run_rate(annualized_run_rate, current_price) -> float | None:
@@ -222,18 +225,59 @@ def _yfinance_profile_metrics_dict(info: dict) -> dict:
     result["net_cash"] = cash - debt if cash is not None and debt is not None else None
     # 캐시의 과거 배당률도 raw_json을 기준으로 다시 검증해 즉시 교정한다.
     result["dividend_yield"] = yfinance_dividend_yield(info)
+    # 거래통화 ≠ 재무통화(ADR 등)면 야후 P/S·EV/EBITDA는 시총(거래통화)을 매출·EBITDA(재무통화)로 그대로 나눈 값이다.
+    # 버리고, 환산할 재료만 남겨 yfinance_profile_metrics가 환율로 다시 계산한다.
+    trading_currency = str(info.get("currency") or "").strip().upper()   # 런던의 GBp(펜스)도 GBP — 시총은 파운드다
+    if trading_currency and financial_currency and trading_currency != financial_currency:
+        result["price_to_sales"] = result["ev_to_ebitda"] = None
+        result[CROSS_CURRENCY_INPUTS_KEY] = (
+            trading_currency, financial_currency, finite_float(info.get("marketCap")),
+            finite_float(info.get("totalRevenue")), finite_float(info.get("ebitda")), debt, cash,
+        )
     return result
 
 
-def yfinance_profile_metrics(raw: dict | str | None) -> dict:
+def _cross_currency_valuation(inputs: tuple, rates: dict[str, float]) -> dict:
+    """시총을 재무통화로 환산해 P/S와 EV/EBITDA((시총 + 총부채 − 현금) ÷ EBITDA)를 계산한다.
+
+    환율을 수집하지 않는 통화(덴마크 크로네 등)나 재료가 빠진 지표는 None.
+    """
+    trading, financial, market_cap, revenue, ebitda, debt, cash = inputs
+    if not market_cap or not rates.get(trading) or not rates.get(financial):
+        return {}
+    cap = market_cap * rates[trading] / rates[financial]
+    result = {}
+    if revenue and revenue > 0:
+        result["price_to_sales"] = cap / revenue
+    if ebitda and debt is not None and cash is not None:
+        result["ev_to_ebitda"] = (cap + debt - cash) / ebitda
+    return result
+
+
+def _stats_fx_rates(conn: sqlite3.Connection) -> dict[str, float]:
+    from .prices import fx_rates, latest_prices
+
+    try:
+        return fx_rates(latest_prices(conn, list(FX_TICKERS)))
+    except sqlite3.Error:
+        return {}
+
+
+def yfinance_profile_metrics(raw: dict | str | None, rates: dict[str, float] | None = None) -> dict:
     """관심목록 전용 기업 프로필 지표를 yfinance info에서 정규화한다.
 
     캐시의 raw_json(문자열)과 신규 수집 직후 info(dict)를 모두 받아 기존
-    캐시도 재수집 없이 바로 사용할 수 있게 한다.
+    캐시도 재수집 없이 바로 사용할 수 있게 한다. rates(통화→원)를 주면 거래통화와
+    재무통화가 다른 기업의 P/S·EV/EBITDA를 환산해 채우고, 없으면 비운다.
     """
     if isinstance(raw, str):
-        return dict(_yfinance_profile_metrics_str(raw))
-    return _yfinance_profile_metrics_dict(_yfinance_info(raw))
+        result = dict(_yfinance_profile_metrics_str(raw))
+    else:
+        result = _yfinance_profile_metrics_dict(_yfinance_info(raw))
+    inputs = result.pop(CROSS_CURRENCY_INPUTS_KEY, None)
+    if inputs and rates:
+        result.update(_cross_currency_valuation(inputs, rates))
+    return result
 
 
 def stats_cache_expires_today() -> bool:
@@ -261,6 +305,7 @@ def load_stats_cache_items(
         clean,
     ).fetchall()
     result: dict[str, dict] = {}
+    rates = _stats_fx_rates(conn)
     for row in rows:
         if int(row["version"] or 0) != STATS_CACHE_VERSION or row["source"] == "unknown":
             continue
@@ -283,7 +328,7 @@ def load_stats_cache_items(
             item.update(naver_profile_metrics(row["raw_json"]))
         if row["source"] == "yfinance":
             stored_yield = item["dividend_yield"]
-            item.update(yfinance_profile_metrics(row["raw_json"]))
+            item.update(yfinance_profile_metrics(row["raw_json"], rates))
             # 수집 시점에 이력으로 바로잡은 배당율(월분배 ETF 후행치 교정·야후 0/결측 폴백)은 raw 재검증이
             # 덮어쓰면 안 된다 — raw 값이 없거나 0이거나 저장값과 2배 넘게 다르면 저장값을 쓴다(2026-10-30).
             raw_yield = item["dividend_yield"]
@@ -563,7 +608,7 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
                         "price_to_book": price_to_book,
                         "next_earnings_date": earnings_by_ticker.get(ticker),
                     }
-                    data.update(yfinance_profile_metrics(info))
+                    data.update(yfinance_profile_metrics(info, _stats_fx_rates(conn)))
                     source = "yfinance"
                     raw = {"info": info}
                     fetched = True

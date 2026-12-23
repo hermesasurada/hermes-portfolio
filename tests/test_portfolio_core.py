@@ -8,6 +8,7 @@ layer where the original parse_number regression slipped through unnoticed.
 
 from __future__ import annotations
 
+import json
 import sys
 import sqlite3
 import urllib.error
@@ -1230,6 +1231,29 @@ def test_yfinance_profile_metrics_normalizes_interest_fields():
     assert metrics["insider_ownership"] == 0.032
     assert metrics["institutional_ownership"] == 0.71
     assert metrics["financial_currency"] == "USD"
+
+
+def test_cross_currency_valuation_is_converted_or_blank():
+    # TSM: 시총은 달러, 매출·EBITDA는 대만달러 — 야후 값(시총÷매출 그대로)은 버린다.
+    tsm = {"info": {
+        "currency": "USD", "financialCurrency": "TWD", "marketCap": 1000.0, "totalRevenue": 4000.0,
+        "ebitda": 3000.0, "totalDebt": 1000.0, "totalCash": 4000.0,
+        "priceToSalesTrailing12Months": 0.25, "enterpriseToEbitda": 3.2,
+    }}
+    rates = {"USD": 1440.0, "TWD": 45.0, "KRW": 1.0}
+    for raw in (tsm, json.dumps(tsm)):
+        metrics = yfinance_profile_metrics(raw, rates)
+        assert abs(metrics["price_to_sales"] - 8.0) < 1e-9          # 1000 × 32 ÷ 4000
+        assert abs(metrics["ev_to_ebitda"] - 29000 / 3000) < 1e-9   # (32000 + 1000 − 4000) ÷ 3000
+        assert not any(key.startswith("_") for key in metrics)
+        blank = yfinance_profile_metrics(raw)
+        assert blank["price_to_sales"] is None and blank["ev_to_ebitda"] is None
+    # 환율을 수집하지 않는 통화는 비운다
+    nvo = {"info": {**tsm["info"], "financialCurrency": "DKK"}}
+    assert yfinance_profile_metrics(nvo, rates)["price_to_sales"] is None
+    # 같은 통화(런던의 펜스 표기 포함)는 야후 값 그대로
+    london = {"info": {**tsm["info"], "currency": "GBp", "financialCurrency": "GBP"}}
+    assert yfinance_profile_metrics(london, rates)["ev_to_ebitda"] == 3.2
 
 
 def test_yfinance_dividend_yield_rejects_cross_currency_rate():
