@@ -217,6 +217,7 @@ async function refreshPortfolio({ shouldApply = () => true } = {}) {
       resetStatsForPriceMode();
     }
     mergePortfolioRefresh(payload);
+    portfolioLoadedAt = Date.now();
     if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
     renderPortfolioRefresh();
     if (transactionsExpanded) loadTransactions().catch(() => {});
@@ -232,6 +233,7 @@ async function load() {
   if (loadInFlight) return loadInFlight;
   loadInFlight = (async () => {
     data = await apiFetchPortfolio(usExtendedEnabled());
+    portfolioLoadedAt = Date.now();
     restoreAccountSelection();
     if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
     renderCurrencyFilter();
@@ -243,6 +245,16 @@ async function load() {
   } finally {
     loadInFlight = null;
   }
+}
+
+// 화면으로 돌아왔을 때 마지막으로 받은 지 5분이 넘었으면 한 번 새로 받는다(2026-12-24). 자동갱신 설정과는 무관하다.
+// 휴대폰은 깨어난 직후 연결이 없을 수 있다 — 실패는 알리지 않고(전광판의 기준 시각이 그대로 남는다) 다음 복귀 때 다시 받는다.
+const RETURN_REFRESH_MS = 5 * 60 * 1000;
+let portfolioLoadedAt = 0;
+function refreshOnReturn() {
+  if (document.visibilityState !== "visible" || !portfolioLoadedAt) return;
+  if (Date.now() - portfolioLoadedAt <= RETURN_REFRESH_MS) return;
+  refreshPortfolio().catch(() => {});
 }
 
 function normalizeAutoRefreshMode(value) {
@@ -554,6 +566,14 @@ document.addEventListener("click", event => {
     openDividendHistory(dividendBtn.dataset.dividendHistory);
     return;
   }
+  if (event.target.closest?.("[data-clear-name-filter]")) {
+    const input = document.getElementById("nameFilter");
+    input.value = "";
+    syncFilterToggleControls();
+    render();
+    input.focus();
+    return;
+  }
   const reportBtn = event.target.closest?.("[data-report-ticker]");
   if (reportBtn) {
     openReportModal(reportBtn.dataset.reportTicker);
@@ -565,6 +585,7 @@ document.addEventListener("click", event => {
   history.pushState(null, "", chartHref(btn.dataset.chartTicker));
   openChart(btn.dataset.chartTicker);
 });
+document.addEventListener("visibilitychange", refreshOnReturn);
 window.addEventListener("hashchange", syncChartRoute);
 window.addEventListener("resize", schedulePcFrozenColumns);
 // 차트는 화면 폭·높이에 맞춰 viewBox를 정하므로(2026-11-15, 높이는 11-20부터 PC 전체) 폭이나 높이가 바뀌면 다시 그린다.

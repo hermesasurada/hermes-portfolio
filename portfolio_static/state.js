@@ -7,6 +7,7 @@ const usPriceStorage = {
 };
 const detailStorage = {
   visibleRows: "portfolio.detail.visibleRows",
+  visibleRowsAuto: "portfolio.detail.visibleRowsAuto",
   fxAdjusted: "portfolio.detail.fxAdjusted",
   interestHeldOnly: "portfolio.detail.interestHeldOnly",
   interestAssetType: "portfolio.detail.interestAssetType",

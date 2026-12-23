@@ -276,6 +276,9 @@ function syncChartDisplayControls(visible = Boolean(chartTicker || performanceCh
   bollingerToggle?.classList.toggle("hidden", chartComparePayloads.length > 0 || performanceChartOpen);
   ichimokuToggle?.classList.toggle("hidden", chartComparePayloads.length > 0 || performanceChartOpen);
   document.getElementById("chartMaCaption")?.classList.toggle("hidden", chartComparePayloads.length > 0 || performanceChartOpen);
+  // 비교 모드엔 보조지표 버튼이 없다 — 모바일 둘째 줄에 '보조지표' 꼬리표만 남지 않게 줄째 숨긴다(2026-12-24).
+  control.querySelector?.(".chart-indicator-caption")?.classList.toggle("hidden", chartComparePayloads.length > 0);
+  document.querySelector(".chart-controls-break")?.classList.toggle("hidden", chartComparePayloads.length > 0);
   // 환율 차트에서는 오버레이 버튼을 잠근다. 숨기지 않고 비활성으로 남겨
   // '이 화면에선 안 쓰는 기능'임이 보이게 한다.
   const overlaysApply = chartOverlaysApply(chartPayload);
@@ -1224,6 +1227,7 @@ function bindChartInteractions(points, payload, geometry) {
   let isDragging = false;
   if (!svg || !hoverLayer || !hoverGroup || !hoverLine || !hoverDot || !tooltip) return;
 
+  const tooltipScale = geometry.numSize ? geometry.numSize / 11.5 : 1;   // 좁은 화면은 툴팁 글자가 큰 만큼 자리도 키운다
   // 줄바꿈은 직계 tspan만 담당한다 — 줄 안의 라벨·값 tspan에 x를 다시 박으면 겹친다
   const setTooltipX = value => {
     const formatted = Number(value).toFixed(2);
@@ -1258,9 +1262,9 @@ function bindChartInteractions(points, payload, geometry) {
       if (index === 0) span.classList.add("chart-tooltip-date");
       if (Array.isArray(line)) {
         line.forEach(([label, value, valueClass], segment) => {
-          span.appendChild(tooltipSpan("chart-tooltip-label", label, segment ? 12 : 0));
+          span.appendChild(tooltipSpan("chart-tooltip-label", label, segment ? 12 * tooltipScale : 0));
           // 세 번째 요소는 등락 방향 색(up/down/flat) — 표의 등락 칩과 같은 토큰을 쓴다.
-          if (value != null) span.appendChild(tooltipSpan(`chart-tooltip-num${valueClass ? ` ${valueClass}` : ""}`, String(value), 4));
+          if (value != null) span.appendChild(tooltipSpan(`chart-tooltip-num${valueClass ? ` ${valueClass}` : ""}`, String(value), 4 * tooltipScale));
         });
       } else {
         appendPlainTooltipLine(span, line);
@@ -1310,7 +1314,7 @@ function bindChartInteractions(points, payload, geometry) {
     hoverHLine.setAttribute("y1", svgY.toFixed(2));
     hoverHLine.setAttribute("y2", svgY.toFixed(2));
     hoverAxisText.textContent = label;
-    hoverAxisText.setAttribute("y", (svgY + 4).toFixed(2));
+    hoverAxisText.setAttribute("y", (svgY + geometry.numBase).toFixed(2));
     const box = hoverAxisText.getBBox();
     hoverAxisBox.setAttribute("x", (box.x - 4).toFixed(2));
     hoverAxisBox.setAttribute("y", (box.y - 2).toFixed(2));
@@ -1323,14 +1327,14 @@ function bindChartInteractions(points, payload, geometry) {
     const y = Number(marker.dataset.y);
     const hoverRsiDot = document.getElementById("chartHoverRsiDot");
     hoverRsiDot?.classList.add("hidden");
-    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 : y - 70;
+    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - 70 * tooltipScale;
     const tooltipLines = String(marker.dataset.tooltip || "").split(/\s*·\s*/).filter(Boolean);
     hoverGroup.classList.remove("hidden");
     hoverLine.setAttribute("x1", x.toFixed(2));
     hoverLine.setAttribute("x2", x.toFixed(2));
     hoverDot.setAttribute("cx", x.toFixed(2));
     hoverDot.setAttribute("cy", y.toFixed(2));
-    setTooltipLines(tooltipLines, x > geometry.width - 190 ? x - 160 : x + 14, tooltipY);
+    setTooltipLines(tooltipLines, x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 14, tooltipY);
     updateTooltipBox();
     showCrosshairY(y);
   }
@@ -1362,8 +1366,8 @@ function bindChartInteractions(points, payload, geometry) {
     const rsiValue = Number(point.rsi);
     const hoverRsiDot = document.getElementById("chartHoverRsiDot");
     const tooltipLines = chartPointTooltipLines(point, payload, points[index - 1] || null);
-    const tooltipX = x > geometry.width - 190 ? x - 160 : x + 12;
-    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 : y - (tooltipLines.length > 3 ? 76 : 60);
+    const tooltipX = x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 12;
+    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - (tooltipLines.length > 3 ? 76 : 60) * tooltipScale;
     hoverGroup.classList.remove("hidden");
     hoverLine.setAttribute("x1", x.toFixed(2));
     hoverLine.setAttribute("x2", x.toFixed(2));
@@ -1691,7 +1695,16 @@ function renderLineChart(payload) {
   const canvasEl = document.getElementById("chartCanvas");
   const pxToView = width / Math.max(1, canvasEl?.clientWidth || width);
   const dataHeadroom = Math.ceil(headroomPx * pxToView);
-  const pad = { top: 12, right: 58, bottom: 22, left: 14 };
+  // 좁은 화면은 숫자가 크므로(compactChartNumSize) 오른쪽·아래 여백과 라벨 간격을 글자 크기에 맞춘다.
+  const numSize = compactChart ? compactChartNumSize(sizingCanvas) : 0;
+  const numBase = compactChart ? numSize * .35 : 4;   // 글자 세로 가운데 보정
+  const yTickStep = scale.ticks.slice(1).reduce((min, value, i) => Math.min(min, Math.abs(value - scale.ticks[i])), Infinity);
+  const axisText = value => chartAxisMoney(value, payload.currency, payload.ticker, yTickStep);
+  const currentPriceLabel = chartMoney(last, payload.currency, payload.ticker);
+  const axisLabelWidth = compactChart
+    ? Math.max(...[...scale.ticks.map(axisText), currentPriceLabel].map(text => chartNumTextWidth(text, numSize))) : 0;
+  const pad = { top: 12, right: Math.max(58, Math.ceil(axisLabelWidth + 26)), bottom: compactChart ? Math.ceil(numSize + 12) : 22, left: 14 };
+  const axisX = width - (compactChart ? 14 : 6);   // 축 숫자 오른쪽 끝 — 좁은 화면은 테두리에 붙지 않게
   const plotW = width - pad.left - pad.right;
   const rsiGap = compactChart ? 24 : 18;
   const rsiH = compactChart ? 126 : 67;   // RSI 칸 — 2026-10-10 사용자 지시로 70%(180·96 → 126·67), 남는 높이는 가격 칸으로
@@ -1810,13 +1823,12 @@ function renderLineChart(payload) {
       // 칸 위·아래 끝 눈금(예: 80·20)은 30·50·70과 15 미만으로 붙으면 숫자를 빼고 선만 남긴다
       // — 칸 높이를 70%로 줄인 뒤 70과 80이 겹쳤다(2026-10-10 사용자 지시).
       label: !boundary || [30, 50, 70].includes(value)
-        || [30, 50, 70].every(level => Math.abs(level - value) >= 15),
+        || [30, 50, 70].every(level => Math.abs(level - value) >= 15 && Math.abs(rsiYFor(level) - rsiYFor(value)) >= numSize),
     };
   });
   const latestRsi = [...points].reverse().map(point => Number(point.rsi)).find(value => Number.isFinite(value));
   const currentRsiY = Number.isFinite(latestRsi) ? rsiYFor(latestRsi) : null;
   const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
-  const yTickStep = scale.ticks.slice(1).reduce((min, value, i) => Math.min(min, Math.abs(value - scale.ticks[i])), Infinity);
   const currentPriceY = yFor(last);
   // 선 끝 이름표: 마지막 봉 오른쪽에 자리가 있을 때만(일목 선행 26봉 자리가 있으면 생긴다).
   // 자리가 없으면 오른쪽 가격축과 겹치므로 붙이지 않는다 — 그땐 위 범례 칩으로 구분한다.
@@ -1829,7 +1841,7 @@ function renderLineChart(payload) {
     }
     return null;
   };
-  const endLabelCandidates = endLabelRoom >= (compactChart ? 44 : 30) ? [
+  const endLabelCandidates = endLabelRoom >= (compactChart ? numSize * 2.4 : 30) ? [
     ...(showIchimoku ? [
       { key: "ichi_tenkan", text: "전환", color: "var(--chart-ichi-tenkan)", cls: "ichi" },
       { key: "ichi_kijun", text: "기준", color: "var(--chart-ichi-kijun)", cls: "ichi" },
@@ -1865,10 +1877,9 @@ function renderLineChart(payload) {
     endLabelCandidates
       .map(item => ({ ...item, value: lastValueOf(item.key) }))
       .filter(item => item.value != null)
-      .map(item => ({ ...item, y: yFor(item.value) + 3.5 })),
-    compactChart ? 14 : 11, pad.top + 9, pad.top + plotH - 3,
+      .map(item => ({ ...item, y: yFor(item.value) + (compactChart ? numBase : 3.5) })),
+    compactChart ? numSize * 1.05 : 11, pad.top + 9, pad.top + plotH - 3,
   );
-  const currentPriceLabel = chartMoney(last, payload.currency, payload.ticker);
   const vGrid = indexedChartVerticalGrid(points, xFor, chartRange);
   // 날짜 라벨은 플롯 폭에 8개 안팎 — 신규 상장으로 봉이 왼쪽 일부만 차지하면 그 비율만큼 줄인다(겹침 방지).
   const usedSlotShare = (points.length + futureCount) / slotCount;
@@ -1901,12 +1912,17 @@ function renderLineChart(payload) {
   const extremes = (chartType === "candle" ? chartCandleExtremes(points) : chartExtremes(values)).map(item => {
     const x = xFor(item.index);
     const y = yFor(item.value);
-    const leftSide = x > width - 180;
-    const tooHigh = y < pad.top + 24;
-    const tooLow = y > pad.top + plotH - 20;
+    const text = `${item.label} ${chartMoney(item.value, payload.currency, payload.ticker)}`;
+    // 좁은 화면은 글자 폭으로 판단 — 선 끝 이름표가 있으면 마지막 봉을 넘지 않게
+    const leftSide = compactChart
+      ? x + 10 + chartNumTextWidth(text, numSize) > (lineEndLabels.length ? lastPointX : pad.left + plotW)
+      : x > width - 180;
+    const below = compactChart ? 14 + numSize * .8 : 24;
+    const tooHigh = y < pad.top + below;
+    const tooLow = y > pad.top + plotH - (compactChart ? below + 4 : 20);
     const labelY = item.kind === "high"
-      ? (tooHigh ? y + 24 : y - 12)
-      : (tooLow ? y - 12 : y + 24);
+      ? (tooHigh ? y + below : y - 12)
+      : (tooLow ? y - 12 : y + below);
     return {
       ...item,
       x,
@@ -1914,12 +1930,36 @@ function renderLineChart(payload) {
       labelX: leftSide ? x - 10 : x + 10,
       labelY,
       anchor: leftSide ? "end" : "start",
-      text: `${item.label} ${chartMoney(item.value, payload.currency, payload.ticker)}`,
+      text,
     };
   });
 
+  // 기준선이 현재가에 닿는 봉의 'N거래일 뒤' — 좁은 화면은 글자가 커서 다른 라벨과 겹치면 위아래 빈 높이로 옮긴다.
+  const meet = kijunProjection?.meet;
+  let meetTextX = meet?.x;
+  let meetTextY = meet ? meet.y - (compactChart ? 12 : 7) : 0;
+  if (compactChart && meet) {
+    const textWidth = (text, size = numSize) => chartNumTextWidth(text, size);
+    const halfWidth = textWidth(`${meet.bars}${meet.unit} 뒤`, numSize * .82) / 2;
+    meetTextX = Math.min(meet.x, pad.left + plotW - halfWidth - 2);
+    const taken = [
+      ...lineEndLabels.map(item => ({ y: item.y, left: lastPointX + 10, right: lastPointX + 10 + textWidth(item.text) })),
+      ...extremes.map(item => ({
+        y: item.labelY,
+        left: item.anchor === "end" ? item.labelX - textWidth(item.text) : item.labelX,
+        right: item.anchor === "end" ? item.labelX : item.labelX + textWidth(item.text),
+      })),
+    ].filter(item => item.left < meetTextX + halfWidth + 4 && item.right > meetTextX - halfWidth - 4);
+    const free = y => y > pad.top + numSize && y < pad.top + plotH - 3 && taken.every(item => Math.abs(item.y - y) >= numSize);
+    const base = meetTextY;
+    for (let step = 0; step <= 16 && !free(meetTextY); step += 1) {
+      const next = [-1, 1].map(sign => base + sign * step * numSize * .5).find(free);
+      if (next != null) meetTextY = next;
+    }
+  }
+
   document.getElementById("chartCanvas").innerHTML = `
-    <svg class="line-chart single-price-chart ${chartType === "candle" ? "candle-chart" : "price-line-chart"}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(payload.name)} ${chartType === "candle" ? "캔들" : "종가"} 및 RSI 차트">
+    <svg class="line-chart single-price-chart ${chartType === "candle" ? "candle-chart" : "price-line-chart"}"${compactChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(payload.name)} ${chartType === "candle" ? "캔들" : "종가"} 및 RSI 차트">
       <defs>
         <pattern id="ichiBullHatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M2.5,0 V5" stroke="var(--up)" stroke-width="1" opacity=".4"/></pattern>
         <pattern id="ichiBearHatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M2.5,0 V5" stroke="var(--down)" stroke-width="1" opacity=".4"/></pattern>
@@ -1938,20 +1978,18 @@ function renderLineChart(payload) {
       <rect class="chart-bg" x="0" y="0" width="${width}" height="${height}"></rect>
       <rect class="chart-plot-border" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
       <rect class="chart-rsi-border" x="${pad.left}" y="${rsiTop}" width="${plotW}" height="${rsiH}"></rect>
-      ${futureCount ? `<text class="chart-x-label" x="${xFor(points.length - 1 + futureCount / 2).toFixed(2)}" y="${pad.top + 14}" text-anchor="middle">선행 26봉</text>` : ""}
+      ${futureCount && (!compactChart || endLabelRoom >= chartNumTextWidth("선행 26봉", numSize)) ? `<text class="chart-x-label" x="${xFor(points.length - 1 + futureCount / 2).toFixed(2)}" y="${pad.top + (compactChart ? numSize : 14)}" text-anchor="middle">선행 26봉</text>` : ""}
       ${yTicks.map(tick => `
         <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
-        <text class="chart-y-label" x="${width - 6}" y="${(tick.y + 4).toFixed(2)}">${esc(chartAxisMoney(tick.value, payload.currency, payload.ticker, yTickStep))}</text>
+        ${compactChart && Math.abs(tick.y - currentPriceY) < numSize ? "" : `<text class="chart-y-label" x="${axisX}" y="${(tick.y + numBase).toFixed(2)}">${esc(axisText(tick.value))}</text>`}
       `).join("")}
       ${vGrid.ticks.map(tick => `
         <line class="chart-grid perf-vgrid" x1="${tick.x.toFixed(2)}" x2="${tick.x.toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
         <line class="chart-grid perf-vgrid" x1="${tick.x.toFixed(2)}" x2="${tick.x.toFixed(2)}" y1="${rsiTop}" y2="${rsiBottom}"></line>
       `).join("")}
-      ${vGrid.ticks.map((tick, index) => {
-        if (index % labelEvery !== 0) return "";
-        const anchor = tick.x < pad.left + 18 ? "start" : tick.x > pad.left + plotW - 18 ? "end" : "middle";
-        return `<text class="chart-x-label" x="${tick.x.toFixed(2)}" y="${height - 6}" text-anchor="${anchor}">${esc(perfGridLabel(tick.time, vGrid.unit))}</text>`;
-      }).join("")}
+      ${chartXLabelsMarkup(vGrid.ticks.filter((tick, index) => index % labelEvery === 0)
+        .map(tick => ({ x: tick.x, text: perfGridLabel(tick.time, vGrid.unit) })),
+        { left: pad.left, right: pad.left + plotW, y: height - 6, numSize })}
       ${chartType === "line" ? `<path class="chart-area" d="${area}"></path>` : ""}
       <g class="chart-price-overlays" clip-path="url(#chartPlotClip)">
         ${ichiCloudAreas.map(item => `<path class="chart-ichi-cloud ${item.bullish ? "bullish" : "bearish"}" d="${item.d}"></path>`).join("")}
@@ -1975,26 +2013,26 @@ function renderLineChart(payload) {
         <g class="chart-kijun-meet">
           <title>가격이 지금에 머물면 기준선이 ${kijunProjection.meet.bars}${kijunProjection.meet.unit} 뒤 현재가에 닿습니다(시간 조정 완료 추정)</title>
           <circle cx="${kijunProjection.meet.x.toFixed(2)}" cy="${kijunProjection.meet.y.toFixed(2)}" r="${compactChart ? 5 : 3}"></circle>
-          <text x="${kijunProjection.meet.x.toFixed(2)}" y="${(kijunProjection.meet.y - (compactChart ? 12 : 7)).toFixed(2)}" text-anchor="middle">${kijunProjection.meet.bars}${esc(kijunProjection.meet.unit)} 뒤</text>
+          <text x="${meetTextX.toFixed(2)}" y="${meetTextY.toFixed(2)}" text-anchor="middle">${kijunProjection.meet.bars}${esc(kijunProjection.meet.unit)} 뒤</text>
         </g>` : ""}
       ${lineEndLabels.map(item => `<text class="chart-line-end-label${item.cls ? ` ${item.cls}` : ""}" x="${(lastPointX + (compactChart ? 10 : 7)).toFixed(2)}" y="${item.y.toFixed(2)}" style="fill:${item.color}">${esc(item.text)}</text>`).join("")}
       <line class="chart-current-price-tick" x1="${(pad.left + plotW).toFixed(2)}" x2="${(width - 8).toFixed(2)}" y1="${currentPriceY.toFixed(2)}" y2="${currentPriceY.toFixed(2)}"></line>
-      <text class="chart-current-price-label" x="${width - 6}" y="${(currentPriceY + 4).toFixed(2)}">${esc(currentPriceLabel)}</text>
+      <text class="chart-current-price-label" x="${axisX}" y="${(currentPriceY + numBase).toFixed(2)}">${esc(currentPriceLabel)}</text>
       <g class="chart-rsi-series" clip-path="url(#chartRsiClip)">
         ${rsiOverboughtAreas.map(path => `<path class="chart-rsi-zone overbought" d="${path}"></path>`).join("")}
         ${rsiOversoldAreas.map(path => `<path class="chart-rsi-zone oversold" d="${path}"></path>`).join("")}
       </g>
       ${rsiGuides.map(guide => `
         <line class="chart-rsi-guide ${guide.boundary ? "boundary" : `level-${guide.value}`}" x1="${pad.left}" x2="${pad.left + plotW}" y1="${guide.y.toFixed(2)}" y2="${guide.y.toFixed(2)}"></line>
-        ${guide.label && !(currentRsiY != null && Math.abs(guide.y - currentRsiY) < (compactChart ? 14 : 9)) ? `<text class="chart-rsi-axis" x="${width - 6}" y="${(guide.y + 4).toFixed(2)}">${guide.value}</text>` : ""}
+        ${guide.label && !(currentRsiY != null && Math.abs(guide.y - currentRsiY) < (compactChart ? numSize : 9)) ? `<text class="chart-rsi-axis" x="${axisX}" y="${(guide.y + numBase).toFixed(2)}">${guide.value}</text>` : ""}
       `).join("")}
-      <text class="chart-rsi-title" x="${pad.left + 7}" y="${rsiTop + 14}">RSI (14)</text>
+      <text class="chart-rsi-title" x="${pad.left + 7}" y="${rsiTop + (compactChart ? numSize : 14)}">RSI (14)</text>
       <g class="chart-rsi-line-series" clip-path="url(#chartRsiClip)">
         ${rsiLine ? `<path class="chart-rsi-line" d="${rsiLine}"></path>` : ""}
       </g>
       ${currentRsiY != null ? `
         <line class="chart-rsi-current-tick" x1="${(pad.left + plotW).toFixed(2)}" x2="${(width - 8).toFixed(2)}" y1="${currentRsiY.toFixed(2)}" y2="${currentRsiY.toFixed(2)}"></line>
-        <text class="chart-rsi-current-label" x="${width - 6}" y="${(currentRsiY + 4).toFixed(2)}">${Math.round(latestRsi)}</text>
+        <text class="chart-rsi-current-label" x="${axisX}" y="${(currentRsiY + numBase).toFixed(2)}">${Math.round(latestRsi)}</text>
       ` : ""}
       ${extremes.map(item => `
         <g class="chart-extreme ${item.kind}">
@@ -2017,13 +2055,13 @@ function renderLineChart(payload) {
       ${(chartType === "line" || !chartPointHasCandle(points[points.length - 1]) || Math.abs(last - chartCandleClose(points[points.length - 1])) > 1e-9)
         ? `<circle class="chart-last-dot" cx="${xFor(points.length - 1).toFixed(2)}" cy="${yFor(last).toFixed(2)}" r="4"></circle>`
         : ""}
-      ${renderDraggableChartMetricsOverlay(overlayMetrics, pad, plotW, plotH, compactChart)}
+      ${renderDraggableChartMetricsOverlay(overlayMetrics, pad, plotW, plotH, numSize, extremes.find(item => item.kind === "high"))}
       <g id="chartHoverGroup" class="chart-hover hidden">
         <line id="chartHoverLine" class="chart-hover-line" x1="0" x2="0" y1="${pad.top}" y2="${rsiBottom}"></line>
         <line id="chartHoverHLine" class="chart-hover-line horizontal hidden" x1="${pad.left}" x2="${(pad.left + plotW).toFixed(2)}" y1="0" y2="0"></line>
         <g id="chartHoverAxis" class="chart-hover-axis hidden">
           <rect id="chartHoverAxisBox" class="chart-hover-axis-box" x="0" y="0" width="0" height="0" rx="3"></rect>
-          <text id="chartHoverAxisText" class="chart-hover-axis-text" x="${width - 6}" y="0"></text>
+          <text id="chartHoverAxisText" class="chart-hover-axis-text" x="${axisX}" y="0"></text>
         </g>
         <circle id="chartHoverDot" class="chart-hover-dot" cx="0" cy="0" r="4"></circle>
         <circle id="chartHoverRsiDot" class="chart-hover-rsi-dot hidden" cx="0" cy="0" r="3.5"></circle>
@@ -2039,7 +2077,7 @@ function renderLineChart(payload) {
   `;
   renderChartRangeControls();
   bindChartInteractions(points, payload, { width, height, pad, plotW, plotH, xStart, xSpan, xFor, yFor, rsiYFor,
-    dataTop, rsiTop, rsiBottom, valueForY, rsiValueForY });
+    dataTop, rsiTop, rsiBottom, valueForY, rsiValueForY, numSize, numBase });
   bindChartCompareControls(payload);
   bindLineChartControls(payload);
   bindChartMetricsOverlayDrag();

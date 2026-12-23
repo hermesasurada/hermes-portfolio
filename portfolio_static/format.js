@@ -96,8 +96,14 @@ function unitPriceNumberText(v, formatter) {
   if (!Number.isFinite(number)) return "-";
   return formatter.format(number);
 }
+// 지수는 통화가 아니라 포인트 — 기호·단위를 붙이지 않는다(2026-12-24). 코스피·코스닥은 둘째 자리, 그 밖은 첫째 자리.
+function indexPriceText(ticker, v, formatter = null) {
+  const krx = ["KOSPI", "KOSDAQ"].includes(String(ticker).toUpperCase());
+  return unitPriceNumberText(v, formatter || (krx ? priceFineFmt : fmt1));
+}
 function unitMoney(v, cur, ticker = "", formatter = null) {
   if (v == null) return '<span class="missing">조회불가</span>';
+  if (ticker && isIndexRow(findTickerMeta(ticker))) return indexPriceText(ticker, v, formatter);
   if (String(ticker).toUpperCase() === "BTC") return `₩${fmt.format(Number(v) / 1000)}K`;
   const text = unitPriceNumberText(v, formatter || (cur === "KRW" || cur === "JPY" ? fmt : fmt1));
   if (cur === "KRW") return text + "원";

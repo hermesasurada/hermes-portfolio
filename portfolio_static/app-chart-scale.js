@@ -4,9 +4,41 @@ function chartMoney(value, currency, ticker = "") {
   return unitMoney(value, currency, ticker).replace(/<[^>]+>/g, "");
 }
 
+// 좁은 화면(980px 이하) 차트 숫자 크기(viewBox 단위, 2026-12-24). 그림은 폭 980 단위를 화면 폭으로 줄여 그리므로
+// 화면에서 9px이 되게 거꾸로 계산한다 — 휴대폰 약 26, 태블릿 폭은 11.5에서 멈춘다. SVG의 --chart-num-size로 넣는다.
+const CHART_COMPACT_NUM_PX = 9;
+function compactChartNumSize(canvasEl) {
+  const px = Number(canvasEl?.clientWidth) || 340;
+  return Math.round(Math.min(28, Math.max(11.5, CHART_COMPACT_NUM_PX * CHART_BASE_WIDTH / px)) * 10) / 10;
+}
+// 고정폭 숫자 글꼴의 글자 폭(한글은 전각) — 축 여백·라벨 간격을 글자 길이에 맞출 때 쓴다.
+function chartNumTextWidth(text, size) {
+  return [...String(text)].reduce((sum, ch) => sum + (/[\u3131-\uD79D]/.test(ch) ? 1 : 0.6) * size, 0);
+}
+
+// 날짜축 라벨(종목·비교·성과 공용). 양 끝은 안쪽으로 맞추고, 좁은 화면(numSize)은 글자가 커서
+// 오른쪽(최근)부터 자리가 나는 라벨만 남긴다.
+function chartXLabelsMarkup(labels, { left, right, y, numSize = 0 }) {
+  const edge = numSize ? numSize * 1.6 : 18;
+  let limit = Infinity;
+  return labels.map(({ x, text }) => {
+    const anchor = x < left + edge ? "start" : x > right - edge ? "end" : "middle";
+    const width = chartNumTextWidth(text, numSize);
+    const start = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
+    return { x, text, anchor, start, end: start + width };
+  }).reverse().filter(item => {
+    if (numSize && item.end + numSize * .5 > limit) return false;
+    limit = item.start;
+    return true;
+  }).reverse()
+    .map(item => `<text class="chart-x-label" x="${item.x.toFixed(2)}" y="${y}" text-anchor="${item.anchor}">${esc(item.text)}</text>`)
+    .join("");
+}
+
 // 차트 눈금: 간격이 0.1보다 촘촘하면(저가 종목의 좁은 구간) 소수 첫째 자리로는 눈금끼리 같은 글자가 되므로 둘째 자리.
 function chartAxisMoney(value, currency, ticker, step) {
   if (!Number.isFinite(value)) return "-";
+  if (isIndexRow(findTickerMeta(ticker))) return indexPriceText(ticker, value, step >= 1 ? fmt : null);   // 지수 눈금은 간격이 1 이상이면 정수
   const fine = Number.isFinite(step) && step < 0.1 && currency !== "KRW" && currency !== "JPY";
   return unitMoney(value, currency, ticker, fine ? priceFineFmt : null).replace(/<[^>]+>/g, "");
 }

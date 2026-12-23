@@ -20,13 +20,20 @@ const many = [];
 for (const columns of [2, 4]) {
   const result = ctx.splitStatColumns(many, columns);
   assert.equal(result.columns.length, columns);
-  assert.equal(result.columns.flat().length, many.length);
+  assert.equal(result.columns.flat().filter(entry => !entry.cont).length, many.length);
+  // 묶음 중간에서 시작하는 열은 그 묶음 제목을 '(이어서)'로 다시 단다(2026-12-24)
+  let group = '';
+  result.columns.forEach(column => {
+    assert.ok(!column.length || column[0].head, '모든 열은 제목으로 시작한다');
+    if (column[0]?.cont) assert.equal(column[0].head, `${group} (이어서)`);
+    column.forEach(entry => { if (entry.head && !entry.cont) group = entry.head; });
+  });
   result.columns.forEach(column => {
     assert.ok(column.length <= result.size);
     if (column.length) assert.ok(!column[column.length - 1].head, '열이 제목으로 끝나면 안 된다');
   });
 }
-assert.deepEqual(shape(many, 4), { size: 15, lengths: [15, 15, 15, 14] });
+assert.deepEqual(shape(many, 4), { size: 16, lengths: [16, 15, 16, 14] });
 assert.deepEqual(shape(many, 2), { size: 30, lengths: [30, 29] });
 
 // 묶음 일곱 개. 순서는 묶음끼리 이어진다.

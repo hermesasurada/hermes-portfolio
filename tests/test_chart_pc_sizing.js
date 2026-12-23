@@ -52,7 +52,7 @@ assert.match(pc, /\.chart-view\.chart-rail \{[^}]*grid-template-columns: minmax\
 assert.match(pc, /\.chart-view\.chart-rail \.cstat-compare-wrap \{[^}]*scrollbar-gutter: stable/);
 assert.match(pc, /\.chart-view\.chart-rail \{[^}]*grid-template-areas: "head rail" "stage rail"/);
 assert.match(pc, /\.chart-view\.chart-rail > \.chart-stats \{[^}]*align-self: stretch/);   // 레일 아래 끝 = 차트 아래 끝
-assert.match(pc, /\.chart-view\.chart-rail #chartStats \.cstat-board \{[^}]*flex: 1 1 0;[^}]*minmax\(24px, 1fr\)/);
+assert.match(pc, /\.chart-view\.chart-rail #chartStats \.cstat-board \{[^}]*flex: 1 1 0;[^}]*minmax\(22px, 1fr\)/);
 assert.match(pc, /\.chart-view\.chart-rail #chartStats \.cstat-row \{[^}]*order: var\(--mobile-order/);
 // 배율은 화면 높이에도 맞춘다(2026-11-20): 넓지만 낮은 화면은 배율을 낮추고 viewBox를 넓힌다.
 {

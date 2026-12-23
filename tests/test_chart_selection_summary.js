@@ -44,7 +44,7 @@ assert.match(js, /id="chartSelectionSummaryRange"/);
 assert.match(js, /chartSelectionSummaryPlacement\(\{/);
 // 날짜축 틈에 두던 옛 자리와 그 때문에 비워 두던 아래 여백은 없앴다
 assert.doesNotMatch(js, /selectionSummaryY/);
-assert.match(js, /const pad = \{ top: 12, right: 58, bottom: 22, left: 14 \};/);
+assert.match(js, /const pad = \{ top: 12, right: Math\.max\(58, [^;]*bottom: compactChart \? Math\.ceil\(numSize \+ 12\) : 22, left: 14 \};/);
 // 등락 줄이 기간 줄보다 크다
 const size = cls => Number(css.match(new RegExp(`\\.${cls} \\{[^}]*font-size: ([\\d.]+)px`))[1]);
 assert.ok(size('chart-selection-summary-change') > size('chart-selection-summary-range'));

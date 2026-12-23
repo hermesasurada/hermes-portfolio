@@ -45,7 +45,7 @@ const titles = () => run('visibleScheduleEvents().map(e => e.title || e.type)');
 assert.deepEqual(titles(), ['상 촉매', 'FOMC', 'earnings']);          // '상'만 켠 상태: 하·등급 없음 촉매는 숨고 실적은 남는다
 assert.equal(run('scheduleImportanceGraded()'), true);
 reset();
-assert.deepEqual(titles(), ['상 촉매', '하 촉매', 'FOMC', 'earnings', '등급 없음']);
+assert.deepEqual(titles(), ['상 촉매', 'FOMC', '하 촉매', 'earnings', '등급 없음']);   // 하루 안은 별이 많은 순(2026-12-24)
 const listHtml = run('renderScheduleList(visibleScheduleEvents(), "2026-12-13")');
 assert.match(listHtml, /event-importance"[^>]*>★★★<\/span><span class="schedule-row-title">상 촉매/);
 assert.match(listHtml, /<span class="event-importance" aria-hidden="true"><\/span><span class="schedule-row-title">등급 없음/);   // 등급 없는 행은 별 자리만

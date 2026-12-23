@@ -24,9 +24,13 @@ ctx.window.scrollY = 600; scrolls.length = 0;
 ctx.scrollChartToolbarToTop({ onlyIfAbove: true });
 assert.deepEqual(scrolls, []);
 
-// PC(>980px)는 표가 스크롤되므로 페이지를 움직이지 않는다
-mobile = false; ctx.window.scrollY = 120; scrolls.length = 0;
+// PC(>980px)는 화면 맨 위로(2026-12-24) — 내려 보던 차트에서 다른 종목을 열어도 이름·가격부터 보인다
+mobile = false; ctx.window.scrollY = 562; scrolls.length = 0;
 ctx.scrollChartToolbarToTop();
+assert.deepEqual(scrolls, [0]);
+// 그린 뒤 재조정은 하지 않는다(그 사이 내려 봤으면 그대로)
+ctx.window.scrollY = 300; scrolls.length = 0;
+ctx.scrollChartToolbarToTop({ onlyIfAbove: true });
 assert.deepEqual(scrolls, []);
 
 // openChart가 스켈레톤 직후와 그린 뒤 두 번 부른다

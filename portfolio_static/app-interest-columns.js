@@ -69,7 +69,7 @@ const INTEREST_COLUMNS = [
     cell: (r, group) => `${peText(r.price_to_book)}` },
   { key: "ev_to_ebitda", width: 62, label: "<span>EV/</span><span>EBITDA</span>", headClass: "indicator-head interest-leaf-head", group: "value", ariaLabel: "EV/EBITDA", title: "기업가치(시총+순부채) ÷ EBITDA",
     cell: (r, group) => `${peText(r.ev_to_ebitda)}` },
-  { key: "price_to_sales", width: 48, label: "P/S", headClass: "interest-leaf-head", group: "value", title: "시총 ÷ 최근 12개월 매출",
+  { key: "price_to_sales", width: 52, label: "P/S", headClass: "interest-leaf-head", group: "value", title: "시총 ÷ 최근 12개월 매출",
     cell: (r, group) => `${peText(r.price_to_sales)}` },
   { key: "peg_ratio", width: 52, label: "PEG", headClass: "interest-leaf-head", group: "value", title: "P/E ÷ 이익 성장률(야후 trailing PEG)",
     cell: (r, group) => `${ratioText(r.peg_ratio)}` },

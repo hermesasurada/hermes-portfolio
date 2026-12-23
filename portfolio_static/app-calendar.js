@@ -71,8 +71,12 @@ function scheduleMarketCapUsd(row) {
 
 const SCHEDULE_TYPE_ORDER = Object.fromEntries(SCHEDULE_TYPES.map((type, index) => [type.key, index]));
 
+// 하루 안에서는 보유 종목 → 중요도 별이 많은 순 → 예전 순서(유형·시총·티커)(2026-12-24)
+const SCHEDULE_IMPORTANCE_RANK = { 상: 3, 중: 2, 하: 1 };
 function compareScheduleEvents(a, b) {
   return a.date.localeCompare(b.date)
+    || Number(Boolean(b.owned)) - Number(Boolean(a.owned))
+    || (SCHEDULE_IMPORTANCE_RANK[b.importance] || 0) - (SCHEDULE_IMPORTANCE_RANK[a.importance] || 0)
     || SCHEDULE_TYPE_ORDER[a.type] - SCHEDULE_TYPE_ORDER[b.type]
     || (b.marketCapUsd ?? -1) - (a.marketCapUsd ?? -1)
     || String(a.ticker || "").localeCompare(String(b.ticker || ""));

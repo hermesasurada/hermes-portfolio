@@ -114,16 +114,19 @@ function positiveMetric(value) {
 }
 
 // 지표판 항목을 열로 나눈다 — 묶음 제목이 열의 마지막 칸에 홀로 남지 않게, 그 자리는 비우고 제목을 다음 열로 넘긴다.
+// 묶음 중간에서 시작하는 열은 맨 위에 그 묶음 제목을 '(이어서)'로 한 번 더 둔다(cont, 2026-12-24).
 // size는 열 높이(행 수), columns는 열마다 들어갈 항목(빈 자리는 호출부가 채운다).
 function splitStatColumns(items, columnCount) {
   for (let size = Math.max(1, Math.ceil(items.length / columnCount)); size <= items.length + 1; size += 1) {
     const columns = [[]];
+    let group = "";
     for (const entry of items) {
       let column = columns[columns.length - 1];
       if (column.length === size || (entry.head && column.length === size - 1)) {
-        column = [];
+        column = !entry.head && group && size > 1 ? [{ head: `${group} (이어서)`, cont: true }] : [];
         columns.push(column);
       }
+      if (entry.head) group = entry.head;
       column.push(entry);
     }
     if (columns.length <= columnCount) {
@@ -190,10 +193,14 @@ function renderChartStats(payload) {
       const entry = column[rowIndex];
       const edge = `${columnIndex === pc.columns.length - 1 ? " pc-col-end" : ""}${rowIndex === pc.size - 1 ? " pc-row-end" : ""}`;
       if (!entry) statCells.push(`<div class="cstat-row empty${edge}"><span class="cstat-k"></span><span class="cstat-v"></span></div>`);
+      else if (entry.cont) statCells.push(head(entry.head, 0, `${edge} pc-cont`));   // 4열에서만 보인다
       else if (entry.head) statCells.push(head(entry.head, orderOf.get(entry), edge));
       else statCells.push(row(entry.item, orderOf.get(entry), edge));
     });
   }
+  // 2열에서 오른쪽 열이 묶음 중간에서 시작하면 그 앞에 이어지는 제목을 끼운다(2열에서만 보인다).
+  const mobileCont = mobile.columns[1][0];
+  if (mobileCont?.cont) statCells.push(head(mobileCont.head, mobile.columns[0].length * 2 - 1, " m-filler"));
   // 2열에서 왼쪽 열이 제목 앞에서 끊겼으면 그 자리를, 오른쪽 열이 짧으면 끝을 빈 칸으로 채운다(선이 끊기지 않게).
   const mobileFillers = [];
   const leftGap = mobile.size - mobile.columns[0].length;
@@ -375,14 +382,14 @@ function clampUnit(value) {
   return Number.isFinite(number) ? Math.min(1, Math.max(0, number)) : 0;
 }
 
-function chartOverlayPosition(kind) {
+function chartOverlayPosition(kind, defaultX = 0) {
   try {
     const saved = JSON.parse(storageGet(CHART_OVERLAY_POS_KEYS[kind]) || "null");
     if (saved && typeof saved === "object") return { x: clampUnit(saved.x), y: clampUnit(saved.y) };
   } catch {
     // 깨진 값은 기본 자리로
   }
-  return { x: 0, y: 0 };
+  return { x: clampUnit(defaultX), y: 0 };
 }
 
 function saveChartOverlayPosition(kind, pos) {
@@ -398,7 +405,7 @@ function bindChartOverlayDrag(handle, kind, { range, apply, enabled = () => true
     if (event.button !== 0 || !enabled()) return;
     event.preventDefault();
     event.stopPropagation();
-    const start = chartOverlayPosition(kind);
+    const start = chartOverlayPosition(kind, handle.dataset?.defaultX);
     const { w, h } = range();
     const startX = event.clientX;
     const startY = event.clientY;
@@ -431,22 +438,26 @@ function bindChartOverlayDrag(handle, kind, { range, apply, enabled = () => true
     if (!enabled()) return;
     event.stopPropagation();
     saveChartOverlayPosition(kind, null);
-    apply({ x: 0, y: 0 });
+    apply(chartOverlayPosition(kind, handle.dataset?.defaultX));
   });
 }
 
-function chartMetricsOverlaySize(compact = false) {
-  return compact ? { width: 146, height: 96 } : { width: 120, height: 76 };
+// compact는 좁은 화면의 숫자 크기(compactChartNumSize) — 상자·줄 간격이 글자와 같이 커진다. PC는 0.
+function chartMetricsOverlaySize(compact = 0) {
+  return compact ? { width: compact * 11.6, height: compact * 7.7 } : { width: 120, height: 76 };
 }
 
 // 종목 차트: 상자를 플롯(가격 칸) 안에서만 움직인다. room은 SVG 단위.
-function renderDraggableChartMetricsOverlay(metrics, pad, plotW, plotH, compact = false) {
+// 좁은 화면은 상자가 커서, 고점 표시(avoid)가 기본 자리(왼쪽 위) 밑에 깔리면 오른쪽 위에서 시작한다. 끌어 둔 자리는 그대로.
+function renderDraggableChartMetricsOverlay(metrics, pad, plotW, plotH, compact = 0, avoid = null) {
   const { width, height } = chartMetricsOverlaySize(compact);
   const roomW = Math.max(0, plotW - 20 - width);
   const roomH = Math.max(0, plotH - 20 - height);
-  const pos = chartOverlayPosition("price");
+  const covered = compact && avoid && avoid.x < pad.left + 10 + width && avoid.y < pad.top + 10 + height;
+  const defaultX = covered ? 1 : 0;
+  const pos = chartOverlayPosition("price", defaultX);
   return `
-    <g id="chartMetricDrag" class="chart-metric-drag" data-room-w="${roomW.toFixed(2)}" data-room-h="${roomH.toFixed(2)}"
+    <g id="chartMetricDrag" class="chart-metric-drag" data-room-w="${roomW.toFixed(2)}" data-room-h="${roomH.toFixed(2)}" data-default-x="${defaultX}"
       transform="translate(${(pos.x * roomW).toFixed(2)}, ${(pos.y * roomH).toFixed(2)})">
       <title>끌어서 옮기기 · 두 번 누르면 원래 자리</title>
       ${renderChartMetricsOverlay(metrics, pad.left + 10, pad.top + 10, compact)}
@@ -468,14 +479,14 @@ function bindChartMetricsOverlayDrag() {
   });
 }
 
-function renderChartMetricsOverlay(metrics, x, y, compact = false) {
+function renderChartMetricsOverlay(metrics, x, y, compact = 0) {
   // 고정폭 숫자 + 소수 한 자리라 값 폭이 일정하다 — 라벨과 값 사이 빈 공간을 좁힌다
   const { width, height } = chartMetricsOverlaySize(compact);
-  const titleY = y + (compact ? 18 : 15);
-  const rowStartY = y + (compact ? 38 : 31);
-  const rowGap = compact ? 17 : 13.5;
-  const labelX = x + (compact ? 11 : 9);
-  const valueX = x + width - (compact ? 10 : 8);
+  const titleY = y + (compact ? compact * 1.45 : 15);
+  const rowStartY = y + (compact ? compact * 2.95 : 31);
+  const rowGap = compact ? compact * 1.4 : 13.5;
+  const labelX = x + (compact ? compact * .8 : 9);
+  const valueX = x + width - (compact ? compact * .7 : 8);
   const rows = metrics.map(([label, metric], index) => {
     const rowY = rowStartY + index * rowGap;
     return `

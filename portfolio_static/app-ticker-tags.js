@@ -20,9 +20,13 @@ function applyTagFilter(rows) {
   return tagFilterSelection.size ? rows.filter(matchesTagFilter) : rows;
 }
 
-// 세부내역 표가 태그 필터 때문에 비었을 때의 안내 행
-function detailTagEmptyRow() {
-  return tagFilterSelection.size ? `<tr><td colspan="49" class="flat">선택한 태그의 보유 종목이 없습니다.</td></tr>` : "";
+// 계좌 표가 명칭 검색·태그 필터 때문에 비었을 때의 안내 행(문구는 관심목록과 같다). 검색 지우기는 app.js 문서 위임이 처리.
+function detailEmptyRow() {
+  const searching = Boolean(nameFilterValue());
+  if (!searching && !tagFilterSelection.size) return "";
+  const message = searching ? "명칭 검색 결과가 없습니다." : "선택한 태그의 보유 종목이 없습니다.";
+  const clear = searching ? `<button class="ghost-btn" type="button" data-clear-name-filter>검색 지우기</button>` : "";
+  return `<tr class="detail-empty-row"><td colspan="76"><span class="detail-empty">${message}${clear}</span></td></tr>`;
 }
 
 function parseTagInput(text) {

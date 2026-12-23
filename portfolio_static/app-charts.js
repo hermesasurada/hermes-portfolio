@@ -22,6 +22,7 @@ function syncPerformanceLegendHost(html) {
   restoreChartControlsHome();
   host.innerHTML = html || "";
   host.classList.toggle("hidden", !html);
+  if (!html) document.getElementById("perfCompareHost")?.classList.add("hidden");
   const slot = host.querySelector(".perf-controls-slot");
   const control = document.getElementById("chartBottomControls");
   if (slot && control) slot.appendChild(control);
@@ -289,6 +290,11 @@ function syncPerformanceReturnSummary() {
   const html = performanceSummary(performancePayload, performanceRenderedSeries, performanceFocusKey);
   host.innerHTML = html;
   host.classList.toggle("hidden", !html);
+  // 좁은 화면은 비교 칸(고정환율·지수)을 차트 아래로 내려 차트가 첫 화면에 더 올라오게 한다(2026-12-24). 큰 수익률은 위에 남는다.
+  const below = document.getElementById("perfCompareHost");
+  const compare = window.matchMedia?.("(max-width: 980px)")?.matches ? host.querySelector?.(".perf-summary-compare") : null;
+  below?.replaceChildren(...(compare ? [compare] : []));
+  below?.classList.toggle("hidden", !compare);
 }
 let performanceRenderedSeries = [];
 let performanceRenderedBox = { width: 0, height: 0 };   // 창 크기가 바뀌면 다시 그릴지 판단(app.js)
@@ -435,6 +441,7 @@ function renderPerformanceChart(payload) {
   const min = scale.min;
   const max = scale.max;
   const isMobileChart = Boolean(window.matchMedia?.("(max-width: 980px)")?.matches);
+  const tickLabel = value => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.round(Math.abs(value))}%`;
   syncChartRailLayout();   // 성과 화면은 레일을 쓰지 않는다(개별종목에서 넘어왔으면 풀린다)
   // 범례·요약 띠를 먼저 채운다 — 차트 높이를 '남은 화면'으로 재므로 그 위 높이가 정해져 있어야 한다.
   performanceRenderedSeries = series;
@@ -449,7 +456,8 @@ function renderPerformanceChart(payload) {
   const height = isMobileChart ? 864 : chartViewBoxHeight(canvasEl, width, 432, false, PERF_CHART_RESERVE);
   // 선 끝 라벨은 '이름 수익률'(2026-11-20 사용자 지시)을 두 열로 맞춘다(2026-11-21): 이름은 왼쪽 정렬, 수익률은 오른쪽 정렬.
   // 가장 긴 이름·수익률 폭만큼 오른쪽 여백을 연다. 금액은 호버 툴팁.
-  const endFont = isMobileChart ? 24 : 10.5;   // CSS .perf-end-label과 같은 값(모바일은 viewBox 980을 약 0.35배로 줄여 그리므로 24 ≈ 실제 8.5px)
+  const endFont = 10.5;   // CSS .perf-end-label과 같은 값
+  const numSize = isMobileChart ? compactChartNumSize(canvasEl) : 0;   // 좁은 화면 축 숫자 크기
   const textWidth = (text, latin = 0.56) => [...String(text)].reduce((sum, ch) => sum + (/[\u3131-\uD79D]/.test(ch) ? 1 : latin) * endFont, 0);
   const endName = item => (item.fixed ? "고정환율" : item.name);
   const endNameWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(endName(item)))));
@@ -457,7 +465,7 @@ function renderPerformanceChart(payload) {
   const endGap = Math.round(endFont * 0.6);
   // 모바일은 끝 라벨을 두지 않고 차트로 채운다(2026-11-21 사용자 지시) — 수익률은 위 요약 띠와 호버 툴팁에서 본다.
   const pad = isMobileChart
-    ? { top: 22, right: 16, bottom: 22, left: 56 }
+    ? { top: 22, right: 16, bottom: Math.ceil(numSize + 12), left: Math.ceil(Math.max(...scale.ticks.map(value => chartNumTextWidth(tickLabel(value), numSize))) + 22) }
     : { top: 22, right: Math.min(240, Math.max(74, 7 + endNameWidth + endGap + endValueWidth + 6)), bottom: 22, left: 56 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
@@ -469,7 +477,6 @@ function renderPerformanceChart(payload) {
   const portfolio = series[0];
   const lastPoint = portfolio.points[portfolio.points.length - 1];
   document.getElementById("chartMeta").textContent = "";
-  const tickLabel = value => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.round(Math.abs(value))}%`;
   const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
   const vGrid = perfVerticalGrid(minTime, maxTime, chartRange);
   const labelEvery = Math.max(1, Math.ceil(vGrid.lines.length / 8));
@@ -490,25 +497,22 @@ function renderPerformanceChart(payload) {
         y: yFor(last),
       };
     })
-    , isMobileChart ? 30 : 14);
+    , 14);
   document.getElementById("chartCanvas").innerHTML = `
-    <svg class="line-chart perf-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="계좌 기간 성과 차트">
+    <svg class="line-chart perf-chart"${isMobileChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="계좌 기간 성과 차트">
       <rect class="chart-bg" x="0" y="0" width="${width}" height="${height}"></rect>
       <rect class="chart-plot-border" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
       ${yTicks.map(tick => `
         <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
-        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + 4).toFixed(2)}">${esc(tickLabel(tick.value))}</text>
+        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + (isMobileChart ? numSize * .35 : 4)).toFixed(2)}">${esc(tickLabel(tick.value))}</text>
       `).join("")}
       ${vGrid.lines.map(time => `
         <line class="chart-grid perf-vgrid" x1="${xForTime(time).toFixed(2)}" x2="${xForTime(time).toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
       `).join("")}
       <line class="perf-zero-line" x1="${pad.left}" x2="${pad.left + plotW}" y1="${yFor(0).toFixed(2)}" y2="${yFor(0).toFixed(2)}"></line>
-      ${vGrid.lines.map((time, index) => {
-        if (index % labelEvery !== 0) return "";
-        const x = xForTime(time);
-        const anchor = x < pad.left + 18 ? "start" : x > pad.left + plotW - 18 ? "end" : "middle";
-        return `<text class="chart-x-label" x="${x.toFixed(2)}" y="${height - 6}" text-anchor="${anchor}">${esc(perfGridLabel(time, vGrid.unit))}</text>`;
-      }).join("")}
+      ${chartXLabelsMarkup(vGrid.lines.filter((time, index) => index % labelEvery === 0)
+        .map(time => ({ x: xForTime(time), text: perfGridLabel(time, vGrid.unit) })),
+        { left: pad.left, right: pad.left + plotW, y: height - 6, numSize })}
       ${series.map(item => `
         <path class="perf-line ${item.primary ? "primary" : item.fixed ? "fixed" : "index"}" data-perf-series="${esc(item.key)}"${item.base ? ` data-perf-base="${esc(item.base)}"` : ""} d="${pathFor(item.points)}" style="stroke:${item.color}"></path>
       `).join("")}
@@ -683,8 +687,9 @@ function restoreListScroll() {
 // 툴바(목록·관심목록·거래내역…)가 화면 맨 위에 오게 맞춘다(2026-11-16 사용자 지시).
 // 열 때는 스켈레톤뿐이라 문서가 짧아 끝까지 못 내려갈 수 있다 — 차트를 그린 뒤 한 번 더 맞추되,
 // 그 사이 사용자가 더 내려 봤으면(목표보다 아래) 건드리지 않는다.
+// PC는 화면 맨 위로(2026-12-24) — 차트를 내려 보다가 검색으로 다른 종목을 열면 새 종목의 이름·가격이 화면 밖에 있었다.
 function chartToolbarScrollTarget() {
-  if (!window.matchMedia?.("(max-width: 980px)").matches) return null;
+  if (!window.matchMedia?.("(max-width: 980px)").matches) return 0;
   const toolbar = document.querySelector(".holdings-section .toolbar");
   if (!toolbar) return null;
   return Math.max(0, Math.round(toolbar.getBoundingClientRect().top + (window.scrollY || 0)));

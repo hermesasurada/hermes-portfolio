@@ -281,7 +281,16 @@ function renderCompareLineChart(payload) {
   const width = chartViewBoxWidth(sizingCanvas, compactChart, baseHeight);   // 개별 차트와 같은 배율 규칙(2026-11-15, 높이 맞춤 11-20)
   const height = chartViewBoxHeight(sizingCanvas, width, baseHeight, compactChart);
   renderedChartBox = { width: document.getElementById("chartView")?.clientWidth || 0, height: window.innerHeight || 0 };
-  const pad = { top: 42, right: 108, bottom: 22, left: 52 };
+  const numSize = compactChart ? compactChartNumSize(sizingCanvas) : 0;   // 좁은 화면 숫자 크기 — 여백·간격도 글자에 맞춘다
+  const numBase = compactChart ? numSize * .35 : 4;
+  const tickPct = tick => (useLog ? (tick - 1) * 100 : tick);   // 로그 틱은 비율 → %로 환산
+  const widest = texts => Math.max(...texts.map(text => chartNumTextWidth(text, numSize)));
+  const pad = compactChart ? {
+    top: 22,
+    right: Math.ceil(widest(series.map(item => pctChartLabel1(item.points[item.points.length - 1].close))) + 22),
+    bottom: Math.ceil(numSize + 12),
+    left: Math.ceil(widest(scale.ticks.map(tick => pctChartLabel(tickPct(tick)))) + 22),
+  } : { top: 42, right: 108, bottom: 22, left: 52 };
   const plotW = width - pad.left - pad.right;
   const rsiGap = compactChart ? 24 : 18;
   const rsiH = compactChart ? 180 : 100;
@@ -311,7 +320,7 @@ function renderCompareLineChart(payload) {
   const last = main.points[main.points.length - 1];
   document.getElementById("chartMeta").textContent = "";
   const yTicks = scale.ticks.map(tick => {
-    const pct = useLog ? (tick - 1) * 100 : tick;   // 로그 틱은 비율 → %로 환산
+    const pct = tickPct(tick);
     return { value: pct, y: yFor(pct) };
   });
   const vGrid = perfVerticalGrid(minTime, maxTime, chartRange);
@@ -321,13 +330,13 @@ function renderCompareLineChart(payload) {
       const lastPoint = item.points[item.points.length - 1];
       return { color: item.color, close: lastPoint.close, y: yFor(lastPoint.close) };
     })
-    , 13);
+    , compactChart ? numSize : 13);
   const rsiEndLabels = declutterChartLabels(series
     .map(item => {
       const lastPoint = [...item.points].reverse().find(point => Number.isFinite(point.rsi));
       return lastPoint ? { color: item.color, value: lastPoint.rsi, y: rsiYFor(lastPoint.rsi) } : null;
     })
-    .filter(Boolean), compactChart ? 12 : 9);
+    .filter(Boolean), compactChart ? numSize * .95 : 9);
   const clampRsiY = value => Math.max(rsiTop + 7, Math.min(rsiBottom - 4, value));
   const rsiGuides = [30, 50, 70].map(value => ({ value, y: rsiYFor(value) }));
   const legend = series.map(item => `<span class="perf-legend-item ${item.primary ? "" : "removable"}" style="color:${item.color}"><i style="background:${item.color}"></i><span class="pl-name" title="${esc(item.ticker)}">${esc(item.name || item.ticker)}</span>${item.primary ? "" : `<button class="legend-remove" type="button" data-compare-remove="${esc(item.ticker)}" aria-label="${esc(item.name || item.ticker)} 비교 삭제" title="비교 삭제">&times;</button>`}</span>`).join("");
@@ -335,40 +344,37 @@ function renderCompareLineChart(payload) {
     <div class="perf-chart-top">
       <div class="perf-legend">${legend}</div>
     </div>
-    <svg class="line-chart compare-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(payload.name)} 비교 차트">
+    <svg class="line-chart compare-chart"${compactChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(payload.name)} 비교 차트">
       <rect class="chart-bg" x="0" y="0" width="${width}" height="${height}"></rect>
       <rect class="chart-plot-border" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
       <rect class="chart-rsi-border" x="${pad.left}" y="${rsiTop}" width="${plotW}" height="${rsiH}"></rect>
       ${yTicks.map(tick => `
         <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
-        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + 4).toFixed(2)}">${esc(pctChartLabel(tick.value))}</text>
+        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + numBase).toFixed(2)}">${esc(pctChartLabel(tick.value))}</text>
       `).join("")}
       ${vGrid.lines.map(time => `
         <line class="chart-grid perf-vgrid" x1="${xForTime(time).toFixed(2)}" x2="${xForTime(time).toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
         <line class="chart-grid perf-vgrid" x1="${xForTime(time).toFixed(2)}" x2="${xForTime(time).toFixed(2)}" y1="${rsiTop}" y2="${rsiBottom}"></line>
       `).join("")}
       <line class="perf-zero-line" x1="${pad.left}" x2="${pad.left + plotW}" y1="${yFor(0).toFixed(2)}" y2="${yFor(0).toFixed(2)}"></line>
-      ${vGrid.lines.map((time, index) => {
-        if (index % labelEvery !== 0) return "";
-        const x = xForTime(time);
-        const anchor = x < pad.left + 18 ? "start" : x > pad.left + plotW - 18 ? "end" : "middle";
-        return `<text class="chart-x-label" x="${x.toFixed(2)}" y="${height - 6}" text-anchor="${anchor}">${esc(perfGridLabel(time, vGrid.unit))}</text>`;
-      }).join("")}
+      ${chartXLabelsMarkup(vGrid.lines.filter((time, index) => index % labelEvery === 0)
+        .map(time => ({ x: xForTime(time), text: perfGridLabel(time, vGrid.unit) })),
+        { left: pad.left, right: pad.left + plotW, y: height - 6, numSize })}
       ${series.map(item => `<path class="perf-line ${item.primary ? "primary" : "index"}" d="${pathFor(item.points)}" style="stroke:${item.color}"></path>`).join("")}
       ${rsiGuides.map(guide => `
         <line class="chart-rsi-guide level-${guide.value}" x1="${pad.left}" x2="${pad.left + plotW}" y1="${guide.y.toFixed(2)}" y2="${guide.y.toFixed(2)}"></line>
-        <text class="chart-rsi-axis" x="${pad.left - 8}" y="${(guide.y + 4).toFixed(2)}">${guide.value}</text>
+        <text class="chart-rsi-axis" x="${pad.left - 8}" y="${(guide.y + numBase).toFixed(2)}">${guide.value}</text>
       `).join("")}
-      <text class="chart-rsi-title" x="${pad.left + 7}" y="${rsiTop + 14}">RSI (14)</text>
+      <text class="chart-rsi-title" x="${pad.left + 7}" y="${rsiTop + (compactChart ? numSize : 14)}">RSI (14)</text>
       ${series.map(item => {
         const path = rsiPathFor(item.points);
         return path ? `<path class="compare-rsi-line ${item.primary ? "primary" : ""}" d="${path}" style="stroke:${item.color}"></path>` : "";
       }).join("")}
       ${endLabels.map(label => `
-        <text class="perf-end-label" x="${(pad.left + plotW + 7).toFixed(2)}" y="${(clampY(label.y) + 3.5).toFixed(2)}" style="fill:${label.color}">${esc(pctChartLabel1(label.close))}</text>
+        <text class="perf-end-label" x="${(pad.left + plotW + 7).toFixed(2)}" y="${(clampY(label.y) + (compactChart ? numBase : 3.5)).toFixed(2)}" style="fill:${label.color}">${esc(pctChartLabel1(label.close))}</text>
       `).join("")}
       ${rsiEndLabels.map(label => `
-        <text class="compare-rsi-end-label" x="${(pad.left + plotW + 7).toFixed(2)}" y="${(clampRsiY(label.y) + 3.5).toFixed(2)}" style="fill:${label.color}">${Math.round(label.value)}</text>
+        <text class="compare-rsi-end-label" x="${(pad.left + plotW + 7).toFixed(2)}" y="${(clampRsiY(label.y) + (compactChart ? numBase : 3.5)).toFixed(2)}" style="fill:${label.color}">${Math.round(label.value)}</text>
       `).join("")}
       <rect id="chartHoverLayer" class="chart-hover-layer" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${rsiBottom - pad.top}"></rect>
       <g id="chartHoverGroup" class="chart-hover hidden">

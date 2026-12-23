@@ -78,10 +78,7 @@ function consensusPriceText(value, currency) {
 
 function upsideText(value) {
   if (value == null || !Number.isFinite(Number(value))) return "-";
-  const number = Number(value);
-  const { cls } = changeDirection(number);
-  const sign = number > 0 ? "+" : "";
-  return `<span class="${cls}">${sign}${number.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}%</span>`;
+  return signedPercentText(value, 1);   // 방향은 다른 등락과 같이 ▲▼(2026-12-24)
 }
 
 function dispersionText(value, basis) {
@@ -118,7 +115,7 @@ function consensusBlockMarkup(ticker) {
   const rows = [
     ["투자의견", ratingChipMarkup(quote.rating_label)],
     ["매수강도", buyStrengthMarkup(quote.buy_strength)],
-    ["목표가", `<strong>${consensusPriceText(quote.target_price, currency)}</strong> <span class="consensus-unit">${esc(currency || "")}</span>`],
+    ["목표가", `<strong>${quote.target_price == null ? "-" : unitMoney(quote.target_price, currency, "", currency === "TWD" ? fmt : null)}</strong>`],
     ["업사이드", upsideText(quote.upside_pct)],
     ["목표가 범위", `<span class="consensus-range">${rangeText}</span>`],
     ["편차", dispersionText(quote.dispersion_pct, quote.dispersion_basis)],

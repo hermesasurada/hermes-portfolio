@@ -660,8 +660,7 @@ function renderHeroSummaryPage() {
     const changePct = meta?.change_pct == null ? null : Number(meta.change_pct);
     const valueEl = item.querySelector(".hero-index-value");
     const changeEl = item.querySelector(".hero-index-change");
-    const priceFormatter = ticker === "SP500" || ticker === "NASDAQ" ? fmt1 : fmt2;
-    if (valueEl) valueEl.textContent = Number.isFinite(price) ? priceFormatter.format(price) : "조회불가";
+    if (valueEl) valueEl.textContent = Number.isFinite(price) ? indexPriceText(ticker, price) : "조회불가";
     if (!changeEl) return;
     const { cls, arrow } = changeDirection(changePct);
     changeEl.className = `hero-index-change pct-chip ${cls}`;
@@ -778,6 +777,13 @@ function initHeroSummaryCarousel() {
   renderHeroSummaryPage();
 }
 
+// '2026-12-24 07:38 KST' → '07:38 기준', 오늘이 아니면 '12/23 20:05 기준'(2026-12-24)
+function priceAsOfText(updatedAt, today = todayLocal()) {
+  const [, date, time] = String(updatedAt || "").match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/) || [];
+  if (!time) return "";
+  return `${date === today ? "" : `${date.slice(5).replace("-", "/")} `}${time} 기준`;
+}
+
 // 값은 renderAccounts와 동일 기준(보유분 고정, 표 필터 무관)으로 현재 선택 계좌 합계.
 function updateHeroSummary(byAccount, totalStats, accounts) {
   const valueEl = document.getElementById("heroValue");
@@ -802,6 +808,8 @@ function updateHeroSummary(byAccount, totalStats, accounts) {
       : `총 평가액 · ${selected.length}개 계좌`;
   }
   valueEl.setAttribute("aria-label", label);
+  const asOfEl = document.getElementById("heroAsOf");
+  if (asOfEl) asOfEl.textContent = priceAsOfText(data?.price_updated_at);
   valueEl.textContent = krw(value);
   const previous = value - change;
   const pct = previous > 0 ? (change / previous) * 100 : null;
@@ -1126,12 +1134,35 @@ function normalizeVisibleRows(value, fallback = LIST_VISIBLE_ROWS) {
   return Math.max(1, Math.min(100, Math.round(Number(value))));
 }
 let selectedListVisibleRows = LIST_VISIBLE_ROWS;
+// '자동'(2026-12-24): 표 아래 끝이 화면 아래 끝에 맞는 행 수. 기본은 꺼짐(12행), 숫자를 직접 넣으면 꺼진다.
+let listRowsAuto = false;
+const LIST_AUTO_MIN_ROWS = 5;
+const LIST_AUTO_BOTTOM_GAP = 50;   // 표 아래 화면 여백(px) — 페이지 아래 여백까지 빼야 페이지가 스크롤되지 않는다
+
+function autoListRows(wrap, rowHeight, headHeight) {
+  const top = (wrap.getBoundingClientRect?.().top || 0) + (window.scrollY || 0);
+  const room = (window.innerHeight || 0) - top - headHeight - 2 - horizontalScrollbarHeight(wrap) - LIST_AUTO_BOTTOM_GAP;
+  return Math.max(LIST_AUTO_MIN_ROWS, Math.min(100, Math.floor(room / rowHeight)));
+}
 
 function setListVisibleRows(value) {
   selectedListVisibleRows = normalizeVisibleRows(value, selectedListVisibleRows);
   storageSet(detailStorage.visibleRows, String(selectedListVisibleRows));
+  setListRowsAuto(false);
+}
+
+function syncListRowsControl(shown = selectedListVisibleRows) {
   const input = document.getElementById("visibleRowsInput");
-  if (input) input.value = String(selectedListVisibleRows);
+  if (input && document.activeElement !== input) input.value = String(shown);
+  const button = document.getElementById("visibleRowsAuto");
+  button?.classList.toggle("active", listRowsAuto);
+  button?.setAttribute("aria-pressed", String(listRowsAuto));
+}
+
+function setListRowsAuto(on) {
+  listRowsAuto = on;
+  storageSet(detailStorage.visibleRowsAuto, String(on));
+  syncListRowsControl();
   syncTableViewportRows();
   if (typeof interestVirtual !== "undefined" && interestVirtual && interestModeActive()) {
     renderInterestRowsWindow(true);
@@ -1356,10 +1387,15 @@ function initColumnPresetControl() {
 
 function initListVisibleRowsControl() {
   selectedListVisibleRows = normalizeVisibleRows(storageGet(detailStorage.visibleRows));
+  listRowsAuto = storageGet(detailStorage.visibleRowsAuto) === "true";
   const input = document.getElementById("visibleRowsInput");
   if (!input) return;
-  input.value = String(selectedListVisibleRows);
-  input.addEventListener("change", () => setListVisibleRows(input.value));
+  syncListRowsControl();
+  document.getElementById("visibleRowsAuto")?.addEventListener("click", () => setListRowsAuto(!listRowsAuto));
+  input.addEventListener("change", () => {
+    setListVisibleRows(input.value);
+    input.value = String(selectedListVisibleRows);
+  });
   input.addEventListener("keydown", event => {
     if (event.key === "Enter") { event.preventDefault(); input.blur(); }
   });
@@ -1387,7 +1423,9 @@ function syncTableViewportRows() {
     if (!rowHeight) return;
     const headHeight = head ? head.getBoundingClientRect().height : 0;
     // Honor the requested row count even when the page itself needs vertical scrolling.
-    const wanted = headHeight + rowHeight * selectedListVisibleRows + 2 + horizontalScrollbarHeight(wrap);
+    const rows = listRowsAuto ? autoListRows(wrap, rowHeight, headHeight) : selectedListVisibleRows;
+    if (listRowsAuto) syncListRowsControl(rows);
+    const wanted = headHeight + rowHeight * rows + 2 + horizontalScrollbarHeight(wrap);
     wrap.style.setProperty("--list-rows-max-height", `${Math.round(wanted)}px`);
   });
 }
@@ -1625,7 +1663,7 @@ function renderTable() {
       <td><span class="row-actions">${favoriteStarMarkup(r)}${r.is_watchlist ? "" : `<button class="ghost-btn tx-pick" type="button" data-account="${esc(r.accountId)}" data-ticker="${esc(r.ticker)}">거래</button>`}</span></td>
     </tr>
   `;
-  }).join("") || detailTagEmptyRow();
+  }).join("") || detailEmptyRow();
   // 다음 렌더의 펄스 판정용으로 현재가 스냅샷 갱신
   rows.forEach(r => {
     const priceNum = Number(r.current_price);
