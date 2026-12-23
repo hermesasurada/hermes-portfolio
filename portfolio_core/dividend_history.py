@@ -962,7 +962,7 @@ def load_dividend_history(ticker: str) -> dict:
     history_start = dividend_history_start()
     with connect() as conn:
         ticker_row = conn.execute(
-            "SELECT ticker, name, currency FROM tickers WHERE UPPER(ticker) = ?",
+            "SELECT ticker, name, display_name, currency FROM tickers WHERE UPPER(ticker) = ?",
             (clean_ticker,),
         ).fetchone()
         if not ticker_row:
@@ -1082,7 +1082,8 @@ def load_dividend_history(ticker: str) -> dict:
 
     return {
         "ticker": ticker_row["ticker"],
-        "name": ticker_row["name"] or ticker_row["ticker"],
+        # 화면 이름은 노출명칭, 위의 ETF·결산월 판정은 원래 이름(name)으로 한다
+        "name": ticker_row["display_name"] or ticker_row["name"] or ticker_row["ticker"],
         "currency": ticker_row["currency"] or ticker_currency(ticker_row["ticker"]),
         "start_year": history_start.year,
         "rows": _history_year_rows(

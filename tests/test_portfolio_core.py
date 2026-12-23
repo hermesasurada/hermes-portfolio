@@ -520,11 +520,11 @@ def test_asml_interim_plus_final_dividend_year():
     결산배당이 중간배당보다 커서 인상월 자동 판정에 걸려 달력 기준으로 묶이던 것."""
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT)")
+    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT, display_name TEXT)")
     conn.execute("CREATE TABLE dividend_events (ticker TEXT, ex_date TEXT, record_date TEXT, pay_date TEXT, "
                  "declaration_date TEXT, amount REAL, currency TEXT, source TEXT)")
     conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)")
-    conn.execute("INSERT INTO tickers VALUES ('ASML', 'ASML Holding N.V.', 'USD')")
+    conn.execute("INSERT INTO tickers VALUES ('ASML', 'ASML Holding N.V.', 'USD', 'ASML')")
     rows = [
         ("2023-07-31", "2023-08-10", 1.59), ("2023-10-31", "2023-11-10", 1.53),
         ("2024-02-05", "2024-02-14", 1.56), ("2024-04-26", "2024-05-07", 1.87),
@@ -563,7 +563,7 @@ def test_asml_interim_plus_final_dividend_year():
 def test_dividend_history_includes_source_backed_future_payment():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT)")
+    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT, display_name TEXT)")
     conn.execute(
         """
         CREATE TABLE dividend_events (
@@ -581,7 +581,7 @@ def test_dividend_history_includes_source_backed_future_payment():
     conn.execute(
         "CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)"
     )
-    conn.execute("INSERT INTO tickers VALUES ('ASML', 'ASML Holding N.V.', 'USD')")
+    conn.execute("INSERT INTO tickers VALUES ('ASML', 'ASML Holding N.V.', 'USD', 'ASML')")
     conn.executemany(
         "INSERT INTO dividend_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -617,7 +617,7 @@ def test_dividend_history_includes_source_backed_future_payment():
 def test_race_cross_currency_duplicate_is_one_annual_dividend():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT)")
+    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT, display_name TEXT)")
     conn.execute(
         """
         CREATE TABLE dividend_events (
@@ -633,7 +633,7 @@ def test_race_cross_currency_duplicate_is_one_annual_dividend():
         """
     )
     conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)")
-    conn.execute("INSERT INTO tickers VALUES ('RACE', 'Ferrari N.V.', 'USD')")
+    conn.execute("INSERT INTO tickers VALUES ('RACE', 'Ferrari N.V.', 'USD', 'Ferrari')")
     conn.executemany(
         "INSERT INTO dividend_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -657,6 +657,7 @@ def test_race_cross_currency_duplicate_is_one_annual_dividend():
         dividend_history_module._today = lambda: date(2026, 7, 24)
         dividend_history_module.dividend_history_start = lambda: date(2016, 1, 1)
         payload = dividend_history_module.load_dividend_history("RACE")
+        assert payload["name"] == "Ferrari", "배당 이력 팝업 제목은 노출명칭"
         assert payload["summary"]["frequency"] == 1
         assert payload["summary"]["frequency_label"] == "연배당"
         rows = {row["year"]: row for row in payload["rows"]}
@@ -792,7 +793,7 @@ def test_monthly_etf_partial_first_year_uses_current_year_run_rate():
     그것을 기준으로 성장률을 과장하지 않고 올해 12개월 연환산치를 쓴다(0091C0.KS 사례)."""
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE tickers (ticker TEXT, name TEXT, currency TEXT)")
+    conn.execute("CREATE TABLE tickers (ticker TEXT, name TEXT, currency TEXT, display_name TEXT)")
     conn.execute(
         """
         CREATE TABLE dividend_events (
@@ -808,7 +809,7 @@ def test_monthly_etf_partial_first_year_uses_current_year_run_rate():
         """
     )
     conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)")
-    conn.execute("INSERT INTO tickers VALUES ('0091C0.KS', 'KODEX 미국10년국채액티브(H)', 'KRW')")
+    conn.execute("INSERT INTO tickers VALUES ('0091C0.KS', 'KODEX 미국10년국채액티브(H)', 'KRW', NULL)")
     events_2025 = [
         ("0091C0.KS", "2025-10-14", "2025-10-15", "2025-10-17", None, 48.0, "KRW", "kr-history"),
         ("0091C0.KS", "2025-11-13", "2025-11-14", "2025-11-18", None, 31.0, "KRW", "kr-history"),
@@ -821,7 +822,7 @@ def test_monthly_etf_partial_first_year_uses_current_year_run_rate():
     conn.executemany("INSERT INTO dividend_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", events_2025 + events_2026)
 
     # 전년 6개월 지급 + 올해 10개월 지급(4개월 rolling_monthly_growth는 성립하지만 전년 합계는 반년치)
-    conn.execute("INSERT INTO tickers VALUES ('0099A0.KS', 'KODEX 신규월배당', 'KRW')")
+    conn.execute("INSERT INTO tickers VALUES ('0099A0.KS', 'KODEX 신규월배당', 'KRW', NULL)")
     partial_6m = [
         ("0099A0.KS", f"2025-{m:02d}-14", f"2025-{m:02d}-15", f"2025-{m:02d}-17", None, 100.0, "KRW", "kind")
         for m in range(7, 13)
