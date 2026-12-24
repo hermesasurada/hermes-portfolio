@@ -25,7 +25,7 @@ from portfolio_core.company_profiles import load_company_profile
 from portfolio_core.payload_compact import compact_chart_payload, compact_performance_payload
 from portfolio_core.charts import load_account_performance, load_price_chart
 from portfolio_core.price_since import load_price_since
-from portfolio_core.performance_snapshots import load_account_snapshots, rebuild_account_snapshots
+from portfolio_core.performance_snapshots import rebuild_account_snapshots
 from portfolio_core.performance_attribution import load_performance_attribution
 from portfolio_core.constants import (
     KOREAN_ETF_BRANDS,
@@ -668,17 +668,6 @@ class Handler(BaseHTTPRequestHandler):
         return delete_transaction(self.read_json(), portfolio_loader=load_portfolio)
 
     # ── 성과 스냅샷·현금 입출금 (아직 화면 미노출 — API만) ──
-    def api_performance_snapshots(self, query: dict[str, list[str]]) -> dict:
-        account_ids = self.query_values(query, "account_ids") or []
-        single = query_first(query, "account_id")
-        if single:
-            account_ids = [single]
-        return load_account_snapshots(
-            account_ids or None,
-            query_first(query, "start"),
-            query_first(query, "end"),
-        )
-
     def api_cash_flows(self, query: dict[str, list[str]]) -> dict:
         account_id = query_first(query, "account_id")
         return list_cash_flows(int(account_id) if account_id else None)
@@ -749,7 +738,6 @@ class Handler(BaseHTTPRequestHandler):
         "/api/chart": api_chart,
         "/api/price-since": api_price_since,
         "/api/account-performance": api_account_performance,
-        "/api/performance/snapshots": api_performance_snapshots,
         "/api/performance/attribution": api_performance_attribution,
         "/api/cash-flows": api_cash_flows,
         "/api/dividends": api_dividends,

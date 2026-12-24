@@ -33,7 +33,7 @@ import portfolio_core.dividend_history as dividend_history_module
 import portfolio_core.schedule as schedule_module
 import portfolio_core.ticker_metadata as ticker_metadata_module
 import portfolio_core.price_store as price_store_module
-from portfolio_core.earnings_history import backfill_earnings_month, collapse_near_earnings_events
+from portfolio_core.earnings_history import collapse_near_earnings_events
 import collect_prices as collect_prices_module
 import portfolio_core.collect_common as collect_common_module
 from portfolio_core.collect_common import parse_categories
@@ -150,86 +150,6 @@ def test_earnings_dates_are_preserved_when_next_date_changes():
     finally:
         price_store_module.connect = original_connect
         conn.close()
-
-
-def test_earnings_history_backfill_prefers_cache_and_avoids_near_duplicates(tmp_path=None):
-    import json
-    import tempfile
-
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute(
-        """
-        CREATE TABLE tickers (
-            ticker TEXT PRIMARY KEY,
-            category TEXT,
-            next_earnings_date TEXT,
-            earnings_updated_at TEXT,
-            display_name TEXT,
-            sector TEXT
-        )
-        """
-    )
-    conn.executemany(
-        "INSERT INTO tickers (ticker, category, next_earnings_date) VALUES (?, 'overseas', ?)",
-        [("AAPL", "2026-07-30"), ("MSFT", "2026-10-29"), ("GOOG", "2026-10-23")],
-    )
-    conn.execute(
-        """
-        CREATE TABLE ticker_stats_cache (
-            ticker TEXT PRIMARY KEY,
-            raw_json TEXT,
-            fetched_at TEXT
-        )
-        """
-    )
-    conn.executemany(
-        "INSERT INTO ticker_stats_cache VALUES (?, ?, ?)",
-        [
-            (
-                "AAPL",
-                json.dumps({"info": {"earningsTimestamp": 1785355200, "exchangeTimezoneName": "America/New_York"}}),
-                "2026-07-31T10:00:00+09:00",
-            ),
-            (
-                "MSFT",
-                json.dumps({"info": {"earningsTimestamp": 1785355200, "exchangeTimezoneName": "America/New_York"}}),
-                "2026-07-31T10:00:00+09:00",
-            ),
-        ],
-    )
-
-    with tempfile.TemporaryDirectory() as directory:
-        log_path = Path(directory) / "collector.log"
-        log_path.write_text(
-            "\n".join(
-                [
-                    "[2026-07-22 10:00:00 KST] exit=0",
-                    "  + GOOG earnings: 2026-07-23",
-                    "[2026-07-23 10:00:00 KST] exit=0",
-                    "  + GOOG earnings: 2026-07-24",
-                    "  + MSFT earnings: 2026-07-30",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        result = backfill_earnings_month(conn, "2026-07", [log_path])
-
-    rows = conn.execute(
-        "SELECT ticker, earnings_date, source FROM earnings_events ORDER BY ticker, earnings_date"
-    ).fetchall()
-    assert [tuple(row) for row in rows] == [
-        ("AAPL", "2026-07-30", "ticker-cache"),
-        ("GOOG", "2026-07-24", "collector-log"),
-        ("GOOG", "2026-10-23", "ticker-cache"),
-        ("MSFT", "2026-07-29", "yfinance-info-cache"),
-        ("MSFT", "2026-10-29", "ticker-cache"),
-    ]
-    assert result["inserted"] == 2
-    assert result["inserted_collector_log"] == 1
-    assert result["inserted_yfinance_cache"] == 1
-    assert result["skipped_duplicate"] == 1
-    conn.close()
 
 
 def test_collapse_near_earnings_events_keeps_preferred_date():
@@ -739,7 +659,7 @@ def test_dividend_growth_uses_current_annual_estimate():
     assert current_row["growth_basis"] == "estimate"
     assert abs(current_row["growth_pct"] - (estimate / totals[2025] - 1) * 100) < 1e-9
 
-    summary = _history_summary([], totals, complete_years, 4, estimate, 2026, 0)
+    summary = _history_summary([], totals, complete_years, 4, estimate, 2026)
     assert summary["latest_growth_estimated"] is True
     assert summary["cagr_5y_estimated"] is True
     assert abs(summary["cagr_5y"] - expected_cagr) < 1e-9
@@ -1520,7 +1440,7 @@ def test_nvda_march_dividend_closes_fiscal_year():
             "source": "test",
         })
 
-    events, _ = _attributed_history_events(rows, "NVDA", False, 3)
+    events = _attributed_history_events(rows, "NVDA", False, 3)
     annual = _aggregate_annual_dividends(events)
     complete_years = {2024, 2025, 2026}
     _mark_fiscal_finals(annual, complete_years)
@@ -1548,7 +1468,7 @@ def test_nintendo_march_fiscal_groups_september_interim_with_march_final():
             ("2026-03-30", "2026-06-29", 177.0),
         ]
     ]
-    events, _ = _attributed_history_events(rows, "7974.T", False, 3)
+    events = _attributed_history_events(rows, "7974.T", False, 3)
     annual = _aggregate_annual_dividends(events)
     _mark_fiscal_finals(annual, {2025, 2026})
     assert sorted(e["amount"] for e in annual[2026]["events"]) == [42.0, 177.0]
@@ -1586,7 +1506,7 @@ def test_japan_stock_uses_company_fiscal_year_end_for_dividend_year():
             ("2026-03-30", "2026-06-19", 25.0), ("2026-09-29", "2026-11-16", 23.0),
         ]
     ]
-    events, _ = _attributed_history_events(rows, "9697.T", False, 3, fixed_fiscal=True)
+    events = _attributed_history_events(rows, "9697.T", False, 3, fixed_fiscal=True)
     annual = _aggregate_annual_dividends(events)
     _mark_fiscal_finals(annual, {2025, 2026})
     assert sorted(e["amount"] for e in annual[2026]["events"]) == [20.0, 25.0]
@@ -1609,7 +1529,7 @@ def test_fast_retailing_august_fiscal_groups_february_interim_with_august_final(
             ("2026-02-26", 320.0), ("2026-08-28", 530.0), ("2027-02-25", 530.0),
         ]
     ]
-    events, _ = _attributed_history_events(rows, "9983.T", False, 8)
+    events = _attributed_history_events(rows, "9983.T", False, 8)
     annual = _aggregate_annual_dividends(events)
     assert sorted(e["amount"] for e in annual[2025]["events"]) == [240.0, 260.0]
     assert sorted(e["amount"] for e in annual[2026]["events"]) == [320.0, 530.0]
@@ -1636,7 +1556,7 @@ def test_jpm_october_raise_groups_four_equal_quarters():
         ]
     ]
 
-    events, _ = _attributed_history_events(rows, "JPM", False, 9)
+    events = _attributed_history_events(rows, "JPM", False, 9)
     annual = _aggregate_annual_dividends(events)
 
     # 같은 1.5달러 네 회차가 한 해로 묶인다.
@@ -1665,7 +1585,7 @@ def test_aph_october_paid_dividend_is_the_final():
             ("2025-12-16", "2026-01-07", 0.25), ("2026-03-23", "2026-04-14", 0.25),
         ]
     ]
-    events, _ = _attributed_history_events(rows, "APH", False, 11)
+    events = _attributed_history_events(rows, "APH", False, 11)
     annual = _aggregate_annual_dividends(events)
     _mark_fiscal_finals(annual, {2025})
     assert [event["date"].isoformat() for event in annual[2025]["events"]] == [
@@ -1726,7 +1646,7 @@ def test_jp_history_fills_estimated_pay_date():
          "declaration_date": None, "amount": 177.0, "source": "yf-calendar"},
     ]
 
-    events, _ = _attributed_history_events(rows, "7974.T", False, None)
+    events = _attributed_history_events(rows, "7974.T", False, None)
     by_date = {event["date"].isoformat(): event for event in events}
 
     estimated = by_date["2025-03-28"]
@@ -1737,7 +1657,7 @@ def test_jp_history_fills_estimated_pay_date():
     assert actual["pay_date"] == date(2026, 6, 29)      # 원천 값을 덮어쓰지 않는다
 
     # 미국 종목은 지급일이 없어도 추정하지 않는다(폴리곤이 권위 소스라 공백=수집 문제).
-    us_events, _ = _attributed_history_events(
+    us_events = _attributed_history_events(
         [{"record_date": None, "ex_date": "2025-03-28", "pay_date": None,
           "declaration_date": None, "amount": 1.0, "source": "test"}],
         "AAPL", False, None,
@@ -1759,7 +1679,7 @@ def test_hsbc_groups_three_interims_with_following_final():
         ]
     ]
 
-    events, _ = _attributed_history_events(rows, "HSBC", False, None)
+    events = _attributed_history_events(rows, "HSBC", False, None)
     annual = _aggregate_annual_dividends(events)
 
     # 결산배당은 지급이 이듬해라도 직전 사업연도에 붙는다.
@@ -1786,7 +1706,7 @@ def test_dividend_raise_plateau_uses_start_year_for_us_fiscal_cycle():
         {"record_date": "2025-03-03", "ex_date": None, "pay_date": None, "declaration_date": None, "amount": 2.06, "source": "test"},
     ]
 
-    events, _ = _attributed_history_events(rows, "NOC", False, 5)
+    events = _attributed_history_events(rows, "NOC", False, 5)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2023]["payments"] == 4
@@ -1829,7 +1749,7 @@ def test_long_dividend_plateau_aligns_to_current_raise_month():
             "source": "test",
         })
 
-    events, _ = _attributed_history_events(rows, "WAB", False, 1)
+    events = _attributed_history_events(rows, "WAB", False, 1)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2020]["payments"] == 4
@@ -1878,7 +1798,7 @@ def test_quarterly_dividend_cycle_never_groups_more_than_four_payments():
         })
 
     # 자동 판정 경로(오버라이드 없는 종목)의 폴백을 본다 — DE 자체는 2026-12-03부터 오버라이드.
-    events, _ = _attributed_history_events(rows, "XDE", False, 11)
+    events = _attributed_history_events(rows, "XDE", False, 11)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2023]["payments"] == 4
@@ -1904,7 +1824,7 @@ def test_deere_dividend_year_starts_at_december_raise():
             ("2026-12-31", 1.70),
         ]
     ]
-    events, _ = _attributed_history_events(rows, "DE", False, 11)
+    events = _attributed_history_events(rows, "DE", False, 11)
     annual = _aggregate_annual_dividends(events)
     assert round(annual[2025]["amount"], 6) == 6.48
     assert round(annual[2026]["amount"], 6) == 6.48
@@ -2032,7 +1952,7 @@ def test_special_dividend_excluded_from_annual_totals_and_cycles():
             "source": "test",
         })
 
-    events, _ = _attributed_history_events(rows, "COST", False, 4)
+    events = _attributed_history_events(rows, "COST", False, 4)
     specials = [event for event in events if event["is_special"]]
     assert len(specials) == 1 and specials[0]["amount"] == 15.0
     # 특별배당은 직전 정기 회차의 그룹(2023 사이클)에 표시된다.
@@ -2063,7 +1983,7 @@ def test_special_dividend_excluded_from_annual_totals_and_cycles():
             "amount": amount,
             "source": "test",
         })
-    kr_events, _ = _attributed_history_events(kr_rows, "005380.KS", True, None)
+    kr_events = _attributed_history_events(kr_rows, "005380.KS", True, None)
     assert not any(event["is_special"] for event in kr_events)
 
 
@@ -2090,7 +2010,7 @@ def test_rms_combined_final_and_special_dividends_are_split():
             "source": "yf-history",
         })
 
-    events, _ = _attributed_history_events(rows, "RMS.PA", False, 3)
+    events = _attributed_history_events(rows, "RMS.PA", False, 3)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2024]["payments"] == 2
@@ -2140,7 +2060,7 @@ def test_split_adjusted_half_cent_stays_in_same_dividend_cycle():
     ]
     splits = [{"split_date": "2024-07-15", "ratio": 10.0}]
 
-    events, _ = _attributed_history_events(rows, "AVGO", False, 11, splits)
+    events = _attributed_history_events(rows, "AVGO", False, 11, splits)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2023]["payments"] == 4

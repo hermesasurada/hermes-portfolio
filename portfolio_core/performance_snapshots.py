@@ -351,63 +351,6 @@ def rebuild_account_snapshots_in_transaction(
     return written
 
 
-def load_account_snapshots(
-    account_ids: list[int] | None = None,
-    start: str | None = None,
-    end: str | None = None,
-) -> dict:
-    with connect() as conn:
-        ensure_value_snapshot_table(conn)
-        ensure_account_history_columns(conn)
-        params: list = []
-        where = []
-        if account_ids:
-            where.append(f"s.account_id IN ({','.join('?' for _ in account_ids)})")
-            params.extend(int(x) for x in account_ids)
-        if start:
-            where.append("s.date >= ?"); params.append(start)
-        if end:
-            where.append("s.date <= ?"); params.append(end)
-        clause = ("WHERE " + " AND ".join(where)) if where else ""
-        rows = conn.execute(
-            f"""
-            SELECT s.account_id, s.date, s.holdings_value_krw, s.trade_cash_krw, s.flow_krw,
-                   s.holdings_value_fixed_krw, s.trade_cash_fixed_krw, s.flow_fixed_krw,
-                   s.dividend_krw, s.dividend_fixed_krw, s.computed_at
-            FROM account_value_snapshots s {clause}
-            ORDER BY s.account_id, s.date
-            """,
-            params,
-        ).fetchall()
-        accounts = {
-            int(r["id"]): {"id": int(r["id"]), "member": r["member"], "name": r["name"],
-                           "history_start": account_anchor(conn, int(r["id"]))}
-            for r in conn.execute("SELECT id, member, name FROM accounts")
-        }
-    series: dict[int, list[dict]] = defaultdict(list)
-    computed_at = None
-    for r in rows:
-        series[int(r["account_id"])].append({
-            "date": r["date"],
-            "holdings_value_krw": r["holdings_value_krw"],
-            "trade_cash_krw": r["trade_cash_krw"],
-            "flow_krw": r["flow_krw"],
-            "holdings_value_fixed_krw": r["holdings_value_fixed_krw"],
-            "trade_cash_fixed_krw": r["trade_cash_fixed_krw"],
-            "flow_fixed_krw": r["flow_fixed_krw"],
-            "dividend_krw": r["dividend_krw"],
-            "dividend_fixed_krw": r["dividend_fixed_krw"],
-        })
-        computed_at = r["computed_at"] or computed_at
-    return {
-        "accounts": [
-            {**accounts[aid], "points": series.get(aid, [])}
-            for aid in sorted(accounts) if not account_ids or aid in {int(x) for x in account_ids}
-        ],
-        "computed_at": computed_at,
-    }
-
-
 def twr_index(points: list[dict], basis: str) -> list[float]:
     """시간가중 지수(첫 점 1.0). points는 날짜순 {value, trade_cash, flow, dividend}(누계).
 

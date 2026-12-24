@@ -75,7 +75,6 @@ def nxt_session_state(now: datetime | None = None) -> dict:
         "phase": phase,
         "is_extended": phase in {"pre", "after"},
         "label": {"pre": "프리마켓", "after": "애프터마켓", "main": "정규장", "closed": "장 마감"}[phase],
-        "closed_reason": calendar["reason"] if not open_day else None,
     }
 
 
@@ -208,7 +207,6 @@ def apply_kr_live_prices(
         # 무관하게 항상 채운다(미국이 '표시만' 모드로 동작하는 것과 동일).
         "include_extended": bool(include_extended and session["is_extended"]),
         "live_count": 0,
-        "candidate_count": len(candidates),
     }
     if not candidates:
         return meta

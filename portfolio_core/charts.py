@@ -30,34 +30,6 @@ PRICE_CHART_RANGE_MONTHS = {
 }
 
 
-def _mean(values: list[float]) -> float:
-    return sum(values) / len(values)
-
-
-def _ichimoku_values(highs, lows, raw_spans) -> dict[str, float]:
-    """9/26/52 bars, with leading spans displaced by 26 bars."""
-    item = {}
-    tenkan = (max(highs[-9:]) + min(lows[-9:])) / 2 if len(highs) >= 9 else None
-    kijun = (max(highs[-26:]) + min(lows[-26:])) / 2 if len(highs) >= 26 else None
-    if tenkan is not None:
-        item["ichi_tenkan"] = tenkan
-    if kijun is not None:
-        item["ichi_kijun"] = kijun
-    spans = (
-        (tenkan + kijun) / 2 if tenkan is not None and kijun is not None else None,
-        (max(highs[-52:]) + min(lows[-52:])) / 2 if len(highs) >= 52 else None,
-    )
-    if len(raw_spans) < len(highs):
-        raw_spans.append(spans)
-    else:
-        raw_spans[-1] = spans  # Current weekly/monthly bar is still forming.
-    if len(highs) > 26:
-        for key, value in zip(("ichi_span_a", "ichi_span_b"), raw_spans[-27]):
-            if value is not None:
-                item[key] = value
-    return item
-
-
 class _SlidingExtremum:
     """O(1)-amortized sliding window max/min for Ichimoku daily bars."""
     __slots__ = ("window", "is_max", "q")

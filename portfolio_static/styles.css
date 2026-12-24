@@ -91,9 +91,6 @@
   /* type scale */
   --fs-xs: 10.5px;
   --fs-sm: 11.5px;
-  --fs-md: 12.5px;
-  --fs-lg: 15px;
-  --fs-xl: 21px;
   --fs-hero: 28px;   /* 히어로 요약(총 평가액) 전용 */
   /* list/table rhythm */
   --list-row-height: 42px;   /* 2026-11-07 밀도 상향(45→42, 실측 45.5→42 — 셀 안 버튼 높이 해제 포함) */
@@ -105,9 +102,7 @@
   --fw-bold: 600;
   --fw-strong: 700;
   /* spacing (4px base) */
-  --sp-1: 4px;
   --sp-2: 8px;
-  --sp-3: 12px;
   --sp-4: 16px;
   --radius: 10px;
   /* 버튼·칩 모서리 — 9px는 작은 버튼에서 알약처럼 보여 6px로 낮춘다 */
@@ -5078,10 +5073,10 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
 }
 .dividend-history-table.detailed .history-year-cell,
 .dividend-history-table.detailed .history-annual-cell {
-  background: var(--surface-1);
+  background: var(--panel);
 }
 .dividend-history-table.detailed .history-group-empty {
-  background: var(--surface-1);
+  background: var(--panel);
 }
 .history-year-cell {
   text-align: left;
@@ -5107,7 +5102,7 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   vertical-align: middle;
 }
 .history-year-toggle:hover {
-  background: var(--surface-3);
+  background: var(--surface-hover);
   color: var(--ink);
 }
 .history-year-toggle:focus-visible {
@@ -5151,7 +5146,7 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   font-size: 12px;
   font-weight: 700;
   text-align: center;
-  background: var(--surface-1);
+  background: var(--panel);
 }
 .dividend-history-table.detailed tr.history-year-start td {
   border-top: 2px solid var(--line);
@@ -5902,9 +5897,6 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   :root {
     --fs-xs: 10.5px;
     --fs-sm: 11.5px;
-    --fs-md: 12.5px;
-    --fs-lg: 15px;
-    --fs-xl: 19px;
   }
   body { font-size: 12.5px; }
   .account .name { font-size: 12px; line-height: 30px; }

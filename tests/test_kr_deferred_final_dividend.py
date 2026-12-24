@@ -24,35 +24,35 @@ class DeferredFinalAttributionTests(unittest.TestCase):
     def test_samsung_fire_march_finals_without_declaration_go_to_prior_year(self):
         rows = [row("2021-12-29", 12000), row("2022-12-28", 13800), row("2024-03-26", 16000),
                 row("2025-03-25", 19000), row("2026-03-26", 19500, "2026-02-13", "2026-03-27")]
-        events, _ = _attributed_history_events(rows, "000810.KS", True, None)
+        events = _attributed_history_events(rows, "000810.KS", True, None)
         self.assertEqual(sorted(years(events).values()), [2021, 2022, 2023, 2024, 2025])
         self.assertTrue(all(event["is_final"] for event in events))
 
     def test_quarterly_payer_with_december_record_keeps_march_interim(self):
         rows = [row(f"{y}-{m}", 361) for y in (2023, 2024) for m in ("03-30", "06-29", "09-26", "12-27")]
-        events, _ = _attributed_history_events(rows, "005930.KS", True, None)
+        events = _attributed_history_events(rows, "005930.KS", True, None)
         self.assertEqual(years(events)["2024-03-30"], 2024)
         self.assertFalse(next(e for e in events if e["date"].isoformat() == "2024-03-30")["is_final"])
 
     def test_february_final_then_march_interim_only_moves_the_first(self):
         rows = [row("2024-06-27", 500), row("2024-09-27", 500), row("2025-02-27", 900), row("2025-03-28", 500)]
-        events, _ = _attributed_history_events(rows, "443060.KS", True, None)
+        events = _attributed_history_events(rows, "443060.KS", True, None)
         self.assertEqual((years(events)["2025-02-27"], years(events)["2025-03-28"]), (2024, 2025))
 
     def test_history_starting_with_deferred_final_follows_next_year(self):
-        events, _ = _attributed_history_events(
+        events = _attributed_history_events(
             [row("2025-02-27", 5100), row("2025-06-27", 3200), row("2026-02-26", 9100)], "009540.KS", True, None)
         self.assertEqual(years(events), {"2025-02-27": 2024, "2025-06-27": 2025, "2026-02-26": 2025})
-        lone, _ = _attributed_history_events([row("2024-03-28", 500)], "999990.KS", True, None)
+        lone = _attributed_history_events([row("2024-03-28", 500)], "999990.KS", True, None)
         self.assertEqual(years(lone)["2024-03-28"], 2024)   # 근거가 없으면 그대로
 
     def test_korean_fund_january_distribution_stays_in_its_year(self):
         rows = [row("2024-10-30", 100), row("2025-01-24", 100), row("2025-04-29", 100)]
-        events, _ = _attributed_history_events(rows, "379800.KS", True, None, korean_fund=True)
+        events = _attributed_history_events(rows, "379800.KS", True, None, korean_fund=True)
         self.assertEqual(years(events)["2025-01-24"], 2025)
 
     def test_april_record_declared_in_february_is_prior_year_final(self):
-        events, _ = _attributed_history_events(
+        events = _attributed_history_events(
             [row("2025-08-13", 1500), row("2026-03-31", 6500, "2026-02-10", "2026-04-01")], "034730.KS", True, None)
         self.assertEqual(years(events)["2026-04-01"], 2025)
 

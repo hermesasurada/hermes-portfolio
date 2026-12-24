@@ -30,7 +30,7 @@ def test_tsll_capital_gain_is_an_extra_payment_not_a_regular_dividend():
         _event("2025-12-23", 0.11222),
     ]
 
-    events, _ = _attributed_history_events(rows, "TSLL", False, 5)
+    events = _attributed_history_events(rows, "TSLL", False, 5)
     annual = _aggregate_annual_dividends(events)
 
     assert annual[2025]["payments"] == 4

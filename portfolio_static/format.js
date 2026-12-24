@@ -352,9 +352,6 @@ function dividendMoneyText(v, currency) {
   const digits = currency === "KRW" || currency === "JPY" ? 0 : 2;
   return `${dividendCurrencyPrefix(currency)}${Number(v).toLocaleString("ko-KR", { maximumFractionDigits: digits })}`;
 }
-function dividendFxText(v) {
-  return v != null && Number.isFinite(Number(v)) ? Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "-";
-}
 function dividendKrwText(v) {
   return v != null && Number.isFinite(Number(v)) ? `₩${fmt.format(Math.round(Number(v)))}` : "-";
 }

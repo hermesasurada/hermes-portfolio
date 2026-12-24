@@ -184,7 +184,6 @@ const INTEREST_COLUMNS = [
   ...column, index,
   numeric: !["logo", "name", "rating_rank", "delete"].includes(column.key),
 }));
-const INTEREST_TABLE_COLUMN_COUNT = INTEREST_COLUMNS.length;
 
 let interestRenderedColumns = INTEREST_COLUMNS;
 

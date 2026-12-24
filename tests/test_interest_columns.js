@@ -6,7 +6,7 @@ const h = require("./harness");
 // β·β″ 툴팁 문구는 format.js에 한 번만 정의돼 있다 — 컬럼 정의가 그걸 참조한다(전체 로드로 함께 들어온다).
 const context = h.loadScripts(h.createContext());
 const run = code => h.evaluate(context, code);
-assert.equal(run("INTEREST_TABLE_COLUMN_COUNT"), 71);   // 2026-11-21: 6열 추가, 2026-11-22: 변동성 손익비 삭제, 2026-12-03: 수집 등록일
+assert.equal(run("INTEREST_COLUMNS.length"), 71);   // 2026-11-21: 6열 추가, 2026-11-22: 변동성 손익비 삭제, 2026-12-03: 수집 등록일
 // 헤더에 산식 툴팁이 붙어 있어야 한다(값만 보고는 무엇인지 알 수 없는 지표).
 for (const [key, needle] of [["beta", "공분산"], ["beta_adj", "표준편차"]]) {
   const column = run(`INTEREST_COLUMNS.find(c => c.key === "${key}")`);

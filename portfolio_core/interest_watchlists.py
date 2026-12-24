@@ -212,51 +212,6 @@ def seed_initial_interest_watchlists(conn) -> None:
 COUNTRY_MERGE_KEY = "country_lists_merged_v1"
 
 
-def merge_country_interest_groups(conn) -> dict:
-    """Explicit one-time maintenance, never triggered by a page read.
-
-    Caller owns the transaction. Retain the first group's ID/order, append each
-    original list in order, deduplicate tickers and retain the original snapshot.
-    """
-    saved = conn.execute("SELECT value FROM interest_watchlist_settings WHERE key = ?", (COUNTRY_MERGE_KEY,)).fetchone()
-    if saved:
-        return json.loads(saved["value"])
-    groups = [dict(r) for r in conn.execute("SELECT * FROM interest_watchlist_groups ORDER BY sort_order, id")]
-    items = [dict(r) for r in conn.execute("SELECT * FROM interest_watchlist_items ORDER BY sort_order, ticker")]
-    result = {"aliases": {}, "asset_types": {}, "original_groups": [], "original_items": [], "merged_at": now_text()}
-    # Keep explicit existing ETF membership even when display names omit ETF.
-    etf_ids = {g["id"] for g in groups if "ETF" in g["name"].upper()}
-    result["asset_types"] = {i["ticker"]: "etf" for i in items if i["group_id"] in etf_ids}
-    for country in ("미국", "한국", "일본"):
-        names = {country, f"{country} 개별주", f"{country} ETF", f"{country} 종목"}
-        selected = [g for g in groups if g["name"] in names]
-        if not selected:
-            continue
-        target = next((g for g in selected if g["name"] == country), selected[0])
-        ids = {g["id"] for g in selected}
-        original = [i for i in items if i["group_id"] in ids]
-        result["original_groups"].extend(selected)
-        result["original_items"].extend(original)
-        ordered = {}
-        for group in selected:
-            for item in original:
-                if item["group_id"] == group["id"]:
-                    ordered.setdefault(item["ticker"], item)
-        for gid in ids:
-            conn.execute("DELETE FROM interest_watchlist_items WHERE group_id = ?", (gid,))
-            if gid != target["id"]:
-                conn.execute("DELETE FROM interest_watchlist_groups WHERE id = ?", (gid,))
-                result["aliases"][str(gid)] = target["id"]
-        conn.execute("UPDATE interest_watchlist_groups SET name = ?, sort_order = ? WHERE id = ?",
-                     (country, selected[0]["sort_order"], target["id"]))
-        for order, item in enumerate(ordered.values(), 1):
-            conn.execute("INSERT INTO interest_watchlist_items (group_id, ticker, sort_order, created_at) VALUES (?, ?, ?, ?)",
-                         (target["id"], item["ticker"], order * 10, item["created_at"]))
-    conn.execute("INSERT INTO interest_watchlist_settings (key, value) VALUES (?, ?)",
-                 (COUNTRY_MERGE_KEY, json.dumps(result, ensure_ascii=False)))
-    return result
-
-
 def watchlist_asset_types(migration: dict) -> dict:
     stock_groups = {g["id"] for g in migration.get("original_groups", []) if g["name"].endswith(" 개별주")}
     types = {i["ticker"]: "stock" for i in migration.get("original_items", []) if i["group_id"] in stock_groups}

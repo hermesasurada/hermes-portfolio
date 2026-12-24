@@ -586,7 +586,6 @@ def _attributed_history_events(
     deferred_finals = _korean_deferred_final_dates(event_rows) if is_korean and not korean_fund else set()
     events = []
     splits = splits or []
-    final_dividend_count = 0
     for event in event_rows:
         entitlement_date, attributed_year, is_final = _dividend_attribution(
             event, ticker, anchor_month, fiscal_end_month,
@@ -603,7 +602,6 @@ def _attributed_history_events(
             pay_date = estimated_jp_pay_date(entitlement_date)
             pay_date_estimated = True
         distribution_type = _distribution_type_override(ticker, event)
-        final_dividend_count += int(is_final)
         for component_amount, special_override in _dividend_components(
             ticker, entitlement_date, raw_amount
         ):
@@ -747,7 +745,7 @@ def _attributed_history_events(
         if anchor:
             event["year"] = anchor["year"]
 
-    return events, final_dividend_count
+    return events
 
 
 def _aggregate_annual_dividends(events: list[dict]) -> dict[int, dict]:
@@ -770,10 +768,8 @@ def _aggregate_annual_dividends(events: list[dict]) -> dict[int, dict]:
     return annual
 
 
-def _mark_fiscal_finals(annual: dict[int, dict], complete_years: set[int]) -> int:
-    """비역년 회계연도 종목: 완결 회계연도의 마지막 회차를 '결산배당'으로 표시.
-    새로 표시한 개수를 돌려준다."""
-    marked = 0
+def _mark_fiscal_finals(annual: dict[int, dict], complete_years: set[int]) -> None:
+    """비역년 회계연도 종목: 완결 회계연도의 마지막 회차를 '결산배당'으로 표시."""
     for year in complete_years:
         group = annual.get(year)
         regular = [event for event in (group["events"] if group else []) if not event.get("is_special")]
@@ -783,8 +779,6 @@ def _mark_fiscal_finals(annual: dict[int, dict], complete_years: set[int]) -> in
         if not final_event["is_final"]:
             final_event["is_final"] = True
             group["final"] = True
-            marked += 1
-    return marked
 
 
 def _year_growth(
@@ -898,7 +892,6 @@ def _last_raise(events: list[dict]) -> tuple[float | None, str | None]:
 def _history_summary(
     events: list[dict], totals: dict[int, float], complete_years: set[int],
     frequency: int, current_estimate: float | None, current_year: int,
-    final_dividend_count: int,
     rolling_monthly_growth: dict | None = None,
 ) -> dict:
     completed_years = sorted(complete_years)
@@ -934,7 +927,6 @@ def _history_summary(
     last_raise_pct, last_raise_date = _last_raise(events)
     latest_completed_total = totals.get(latest_completed) if latest_completed is not None else None
     return {
-        "latest_completed_year": latest_completed,
         "latest_growth_pct": latest_growth,
         "latest_growth_estimated": latest_growth_estimated and latest_growth is not None,
         "latest_growth_basis": latest_growth_basis if latest_growth is not None else None,
@@ -948,7 +940,6 @@ def _history_summary(
         "annualized_run_rate": current_estimate if current_estimate is not None else latest_completed_total,
         "last_raise_pct": last_raise_pct,
         "last_raise_date": last_raise_date,
-        "final_dividend_adjusted": final_dividend_count > 0,
     }
 
 
@@ -1024,7 +1015,7 @@ def load_dividend_history(ticker: str) -> dict:
             else company_fiscal_end or _dividend_fiscal_end_month(ticker_row["ticker"], adjusted_events)
         )
 
-    events, final_dividend_count = _attributed_history_events(
+    events = _attributed_history_events(
         event_rows, ticker_row["ticker"], is_korean, fiscal_end_month, split_rows,
         calendar_year=monthly_distribution,
         korean_fund=is_korean and asset_class(ticker_row["ticker"], ticker_row["name"]) == "etf",
@@ -1065,7 +1056,7 @@ def load_dividend_history(ticker: str) -> dict:
     # 비역년 회계연도 종목, 그리고 '중간배당 + 결산배당' 구조로 시작월을 명시한 종목(HSBC 4월·ASML 5월
     # 지급)은 완결 배당년도의 마지막 회차가 결산배당이다.
     if fiscal_end_month or ticker_row["ticker"].upper() in DIVIDEND_ANCHOR_MONTH_OVERRIDES:
-        final_dividend_count += _mark_fiscal_finals(annual, complete_years)
+        _mark_fiscal_finals(annual, complete_years)
     rolling_monthly_growth = (
         _rolling_monthly_growth(regular_events) if monthly_distribution else None
     )
@@ -1092,7 +1083,7 @@ def load_dividend_history(ticker: str) -> dict:
         ),
         "summary": _history_summary(
             regular_events, totals, complete_years, frequency, current_estimate, active_year,
-            final_dividend_count, rolling_monthly_growth
+            rolling_monthly_growth
         ),
     }
 

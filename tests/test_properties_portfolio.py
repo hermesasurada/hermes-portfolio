@@ -11,10 +11,8 @@ Covers:
 """
 from __future__ import annotations
 
-import math
 import sqlite3
 import sys
-import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -37,12 +35,36 @@ except ImportError:
 from portfolio_core.charts import (
     _chart_interval_ichimoku_series,
     _chart_overlay_series,
-    _ichimoku_values,
 )
 from portfolio_core.corporate_actions import dedupe_dividend_event_rows
 from portfolio_core.dates import parse_iso_date
 from portfolio_core.payload_compact import compact_chart_payload, round_price
 from portfolio_core.transactions import apply_holding_trade, reverse_holding_trade
+
+
+# 빠른 계산(슬라이딩 창)을 대조하는 기준 — 정의 그대로 매번 구간을 훑는다.
+def _ichimoku_values(highs, lows, raw_spans) -> dict[str, float]:
+    """9/26/52 bars, with leading spans displaced by 26 bars."""
+    item = {}
+    tenkan = (max(highs[-9:]) + min(lows[-9:])) / 2 if len(highs) >= 9 else None
+    kijun = (max(highs[-26:]) + min(lows[-26:])) / 2 if len(highs) >= 26 else None
+    if tenkan is not None:
+        item["ichi_tenkan"] = tenkan
+    if kijun is not None:
+        item["ichi_kijun"] = kijun
+    spans = (
+        (tenkan + kijun) / 2 if tenkan is not None and kijun is not None else None,
+        (max(highs[-52:]) + min(lows[-52:])) / 2 if len(highs) >= 52 else None,
+    )
+    if len(raw_spans) < len(highs):
+        raw_spans.append(spans)
+    else:
+        raw_spans[-1] = spans  # Current weekly/monthly bar is still forming.
+    if len(highs) > 26:
+        for key, value in zip(("ichi_span_a", "ichi_span_b"), raw_spans[-27]):
+            if value is not None:
+                item[key] = value
+    return item
 
 
 def _reference_parse_iso_date(value):
@@ -224,6 +246,7 @@ class PortfolioPropertyTests(unittest.TestCase):
                 "currency": st.just("USD"),
             }),
             max_size=15,
+            unique_by=lambda event: event["ex_date"],   # dividend_events의 기본키가 (종목, 배당락일)
         )
     )
     def test_dedupe_dividend_event_rows_is_idempotent(self, events):

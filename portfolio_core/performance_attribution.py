@@ -93,7 +93,7 @@ def _fx_moves(conn: sqlite3.Connection, currencies: set[str], start: str, end: s
 
 
 def _sum_rows(rows: list[dict]) -> dict:
-    keys = ("start_value", "end_value", "pnl", "price", "fx", "fx_direct", "fx_etf", "net_flow")
+    keys = ("start_value", "end_value", "pnl", "price", "fx", "fx_direct", "fx_etf")
     total = {key: sum(row[key] for row in rows) for key in keys}
     total["pnl_pct"] = total["pnl"] / total["start_value"] if total["start_value"] else None
     total["price_pct"] = total["price"] / total["start_value"] if total["start_value"] else None
@@ -172,7 +172,6 @@ def load_performance_attribution(
                 "fx": pnl - price,
                 "fx_direct": pnl - price_direct,
                 "fx_etf": price_direct - price,
-                "net_flow": float((d1 or {}).get("flow_krw") or 0.0) - float((d0 or {}).get("flow_krw") or 0.0),
             }
             row["pnl_pct"] = pnl / start_value if start_value else None
             row["price_pct"] = price / start_value if start_value else None

@@ -87,10 +87,7 @@ def _yahoo_session(force: bool = False) -> tuple[urllib.request.OpenerDirector, 
 
 
 def us_market_status() -> dict:
-    return {
-        **us_equity_market_status(),
-        "cache_seconds": US_LIVE_CACHE_SECONDS,
-    }
+    return us_equity_market_status()
 
 
 YAHOO_BATCH_SIZE = 120
@@ -476,7 +473,6 @@ def apply_us_live_prices(
         "include_extended": bool(include_extended and not regular_hours and not is_closed),
         "use_live": use_live,
         "live_count": 0,
-        "us_ticker_count": len(us_tickers),
     }
     if not us_tickers:
         return meta

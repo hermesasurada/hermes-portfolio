@@ -17,8 +17,6 @@ from .dates import parse_iso_date, positive_float, shift_months
 from .db import connect, ensure_technical_stats_cache_table
 from .listing_dates import load_listing_dates
 from .indicators import (
-    atr_percent,
-    bollinger_distance_pct,
     bollinger_pband,
     ma_pct,
     recent_performance,
@@ -29,7 +27,7 @@ from .indicators import (
 from .paths import KST
 from .tickers import is_korean_stock_ticker, ticker_currency, normalize_tickers
 
-TECHNICAL_CACHE_VERSION = 22  # 22: 변동성 손익비(risk_reward·asset_class) 삭제(2026-11-22). 21: 10년 추세(trend10_*) 추가(2026-11-16). 20: 추세를 배당 포함 가격으로·이탈폭 5년 환산·강도 분자 연속복리(2026-11-15). 19: 추세 강도 추가(2026-11-07). 18: 추세 이탈폭 추가(2026-11-07). 17: 추세 수익률 창 3년→5년(2026-10-23). 16: 추세 수익률·R² 추가. 15: 매수·매도 타점 참고(폐지)
+TECHNICAL_CACHE_VERSION = 23  # 23: 읽는 곳 없는 atr_pct·bb_*_pct 삭제(2026-12-24). 22: 변동성 손익비(risk_reward·asset_class) 삭제(2026-11-22). 21: 10년 추세(trend10_*) 추가(2026-11-16). 20: 추세를 배당 포함 가격으로·이탈폭 5년 환산·강도 분자 연속복리(2026-11-15). 19: 추세 강도 추가(2026-11-07). 18: 추세 이탈폭 추가(2026-11-07). 17: 추세 수익률 창 3년→5년(2026-10-23). 16: 추세 수익률·R² 추가. 15: 매수·매도 타점 참고(폐지)
 TECHNICAL_LOOKBACK_DAYS = 11 * 366
 PRICE_ADJUSTED_LOOKBACK_DAYS = 6 * 366
 BETA_BENCHMARK = "SP500"
@@ -162,28 +160,15 @@ def beta_benchmark(ticker: str) -> str:
     return BETA_BENCHMARK
 
 
-# 예전 이름 — 외부에서 참조하던 코드가 있으면 그대로 동작하게 남긴다.
-
 DIVIDEND_MAP_MAX_DAYS = 5   # 휴장일 이월 한도 — 초과 배당은 반영하지 않고 품질 P
 FX_LOOKUP_MAX_DAYS = 14
 
 
-def _entry_seat_pct(daily: list[float], weekly: list[float] | None = None) -> dict[str, float | None]:
-    distances = bollinger_distance_pct(daily)
-    if distances is None:
-        upper = lower = None
-    else:
-        upper, lower = distances
-        upper = round(upper, 4)
-        lower = round(lower, 4)
-    week_distances = bollinger_distance_pct(weekly) if weekly else None
+def _moving_average_pct(daily: list[float]) -> dict[str, float | None]:
     ma20 = ma_pct(daily, 20)
     ma50 = ma_pct(daily, 50)
     ma200 = ma_pct(daily, 200)
     return {
-        "bb_upper_pct": upper,
-        "bb_lower_pct": lower,
-        "bb_upper_week_pct": None if week_distances is None else round(week_distances[0], 4),
         "ma20_pct": None if ma20 is None else round(ma20, 4),
         "ma50_pct": None if ma50 is None else round(ma50, 4),
         "ma200_pct": None if ma200 is None else round(ma200, 4),
@@ -402,8 +387,7 @@ def calculate_technical_stats(
         **trend_performance(daily),
         **trend_performance_10y(daily, [row["date"] for row in rows]),
         "drawdown_52w": high_52w_drawdown(daily),
-        "atr_pct": None if (value := atr_percent(rows)) is None else round(value, 4),
-        **_entry_seat_pct(daily, weekly),
+        **_moving_average_pct(daily),
         **betas,
     }
 
@@ -459,7 +443,7 @@ def calculate_price_adjusted_indicators(
             "month": bollinger_pband(monthly),
         },
         "drawdown_52w": high_52w_drawdown(daily),
-        **_entry_seat_pct(daily, weekly),
+        **_moving_average_pct(daily),
     }
 
 

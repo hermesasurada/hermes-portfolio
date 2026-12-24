@@ -2,7 +2,6 @@
 import sqlite3
 import sys
 import unittest
-import zipfile
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -61,7 +60,7 @@ class DividendHistoryLogicTests(unittest.TestCase):
     def test_flat_annual_dividends_stay_in_their_own_years(self):
         rows = [row(f"{y}-11-30", 0.08, "polygon") for y in (2018, 2019, 2020, 2021)] + \
                [row("2022-11-30", 0.12, "polygon"), row("2023-11-30", 0.12, "polygon"), row("2024-11-27", 0.16, "polygon")]
-        events, _ = _attributed_history_events(rows, "CCJ", False, 10)   # 인상월 11월 → 결산월 10월
+        events = _attributed_history_events(rows, "CCJ", False, 10)   # 인상월 11월 → 결산월 10월
         self.assertEqual(sorted(e["year"] for e in events), list(range(2018, 2025)))
 
     def test_frequency_needs_two_years_to_outrank_interval(self):
