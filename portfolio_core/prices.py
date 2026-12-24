@@ -110,17 +110,21 @@ def build_market_snapshot(
     ticker_rows: list,
     include_extended: bool = False,
     market_status: dict | None = None,
+    wait_quotes: bool = True,
 ) -> dict:
+    """wait_quotes=False면 외부 시세를 기다리지 않고 가진 값으로 답한다. 받는 중인 종목이 있으면 quotes_pending."""
     status = market_status or us_market_status()
-    live_meta = apply_us_live_prices(prices, ticker_rows, include_extended, status)
+    pending: list[str] | None = None if wait_quotes else []
+    live_meta = apply_us_live_prices(prices, ticker_rows, include_extended, status, pending=pending)
     # 한국 개별주는 NXT 프리·애프터마켓을 같은 연장 필드로 채운다(ETF는 미상장).
-    kr_meta = apply_kr_live_prices(prices, ticker_rows, include_extended)
+    kr_meta = apply_kr_live_prices(prices, ticker_rows, include_extended, pending=pending)
     return {
         "prices": prices,
         "rates": fx_rates(prices),
         "previous_rates": fx_previous_rates(prices),
         "market_status": {**status, **live_meta},
         "kr_market_status": kr_meta,
+        "quotes_pending": bool(pending),
     }
 
 

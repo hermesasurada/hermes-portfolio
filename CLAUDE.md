@@ -9,6 +9,12 @@
 - 브라우저 검증은 `http://localhost:8765`(Tailscale IP는 권한 프롬프트로 자동화가 막힌다).
 - 테스트: `tests/run_all.sh`(python + node 전체, 약 6초, 임시 HOME·임시 DB — 운영 데이터에 닿지 않음). 개별은 저장소 루트에서 `PYTHONPATH=. python3 tests/x.py` / `node tests/x.js`.
 
+## 응답 속도 (2026-12-24 사용자 승인, 실측은 `docs/DECISIONS.md`)
+- **첫 화면은 외부 시세를 기다리지 않는다**: `load()`와 탭 복귀 갱신은 `nowait=1`로 가진 값을 먼저 그리고, 응답 `quotes_pending`이 참이면 `loadPendingQuotes`가 한 번만 더 받는다(그 사이 더 새로 받았거나 연장 설정이 바뀌면 버림, 실패는 조용히). 주기 갱신은 예전처럼 최대 3초 기다린다. 테스트 `test_pending_quotes.js`, `test_live_quote_deadline.py`.
+- **연결 유지(HTTP/1.1)**: 모든 응답에 `Content-Length`가 있어야 한다(304 제외). POST 응답은 본문을 안 읽고 거절하는 경우가 있어 늘 연결을 닫는다. 유휴 60초면 조용히 닫는다. 테스트 `test_web_server_http.py`.
+- `/api/stats`의 소수는 유효숫자 8자리(`trim_floats`) — 7자리 이하로 줄이면 표시가 달라지는 칸이 생긴다.
+- 휴장 판정 함수(`market_calendar`)는 결과를 기억하므로 돌려받은 dict를 고쳐 쓰지 않는다. 손익 분해는 `series_cache`로 가격 이력을 한 요청 안에서 나눠 쓴다.
+
 ## UI 불변
 - **상승=빨강(`--up`), 하락=파랑(`--down`)**. 변경 금지.
 - 표 세로 스크롤바 숨김·가로만: `::-webkit-scrollbar { width:0; height:8px }`. 축 pseudo에 width 금지, 표준 `scrollbar-width` 선언 금지(webkit이 전체 무시).

@@ -60,6 +60,52 @@ class HttpBoundaryTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/nope")[0], 404)
         self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
 
+    def test_connection_is_reused_across_responses(self):
+        """HTTP/1.1 연결 유지 — 304·404·gzip 응답 뒤에도 같은 연결로 다음 응답이 온전히 온다."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
+        try:
+            conn.request("GET", "/static/format.js")
+            first = conn.getresponse()
+            etag = first.headers["ETag"]
+            first.read()
+            sock = conn.sock
+            self.assertIsNotNone(sock)
+            for path, headers, status in (("/static/format.js", {"If-None-Match": etag}, 304), ("/api/nope", {}, 404),
+                                          ("/static/format.js", {"Accept-Encoding": "gzip"}, 200), ("/api/health", {}, 200)):
+                conn.request("GET", path, headers=headers)
+                response = conn.getresponse()
+                body = response.read()
+                self.assertEqual(response.status, status)
+                self.assertIs(conn.sock, sock)
+            self.assertTrue(json.loads(body)["ok"])
+        finally:
+            conn.close()
+
+    def test_rejected_post_closes_the_connection(self):
+        """본문을 읽지 않고 거절한 POST — 남은 본문이 다음 요청으로 읽히면 안 된다."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
+        try:
+            conn.request("POST", "/api/nope", body=b"GET /api/health HTTP/1.1\r\n\r\n")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 404)
+            self.assertEqual(response.headers["Connection"], "close")
+            response.read()
+            self.assertIsNone(conn.sock)
+        finally:
+            conn.close()
+
+    def test_idle_connection_is_closed_quietly(self):
+        import socket
+        with mock.patch.object(server, "KEEPALIVE_IDLE_SECONDS", 0.2), self.assertNoLogs(level="WARNING"):
+            with socket.create_connection(("127.0.0.1", self.httpd.server_address[1]), timeout=5) as sock:
+                self.assertEqual(sock.recv(10), b"")
+
+    def test_stats_floats_are_trimmed_but_amounts_kept(self):
+        value = {"a": 12.345678901234, "cap": 222158684160.0, "n": None, "rows": [0.1 + 0.2], "bad": float("nan")}
+        trimmed = server.trim_floats(value)
+        self.assertEqual((trimmed["a"], trimmed["cap"], trimmed["n"], trimmed["rows"]), (12.345679, 222158684160.0, None, [0.3]))
+        self.assertTrue(trimmed["bad"] != trimmed["bad"])
+
     def test_static_file_etag_and_gzip(self):
         status, headers, body = self.request("GET", "/static/format.js")
         self.assertEqual(status, 200)

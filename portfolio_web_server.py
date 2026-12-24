@@ -155,12 +155,14 @@ def load_portfolio(
     us_extended: bool = False,
     ticker_filter: list[str] | None = None,
     compact: bool = False,
+    wait_quotes: bool = True,
 ) -> dict:
     return load_portfolio_data(
         us_extended=us_extended,
         logo_hint_fn=logo_hint,
         ticker_filter=ticker_filter,
         compact=compact,
+        wait_quotes=wait_quotes,
     )
 
 
@@ -171,6 +173,21 @@ def json_safe(value):
         return {key: json_safe(item) for key, item in value.items()}
     if isinstance(value, list):
         return [json_safe(item) for item in value]
+    return value
+
+
+STATS_FLOAT_DIGITS = 8
+
+
+def trim_floats(value, digits: int = STATS_FLOAT_DIGITS):
+    """지표 응답의 긴 소수를 유효숫자 8자리로 — '전체' 그룹 전송량이 1/4 준다(2026-12-24). 정수인 값(금액)은 그대로.
+    690종목의 표·지표판 8만 8천 칸에서 8자리는 표시가 하나도 달라지지 않았다(6·7자리는 10칸)."""
+    if isinstance(value, float):
+        return value if not math.isfinite(value) or value.is_integer() else float(f"{value:.{digits}g}")
+    if isinstance(value, dict):
+        return {key: trim_floats(item, digits) for key, item in value.items()}
+    if isinstance(value, list):
+        return [trim_floats(item, digits) for item in value]
     return value
 
 
@@ -292,11 +309,34 @@ def logo_dark_header(file_name: str) -> str:
     logo_dark.json + .source.json의 dark)을 그대로 쓴다."""
     return "1" if is_dark_logo(Path(file_name).stem) else "0"
 
+KEEPALIVE_IDLE_SECONDS = 60
+
+
 class Handler(BaseHTTPRequestHandler):
     # 요청 로그는 log_access 한 곳(logging → err.log)만 남긴다. 기본 log_request까지 두면 같은 요청이
     # out.log에도 필터 없이 찍혀 두 배로 쌓였다(2026-10-11 정리 전 out.log 27MB·err.log 45MB).
     def log_request(self, code="-", size="-") -> None:
         return None
+
+    # 연결 유지(2026-12-24): 화면 하나가 스크립트 27개·로고 수십 개를 받는데 요청마다 연결을 새로 맺어 원격에서 느렸다.
+    # 응답마다 Content-Length가 있어야 한다(없으면 브라우저가 끝을 못 찾고 멈춘다).
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True   # 헤더와 본문을 따로 보내므로, 끄지 않으면 유지된 연결에서 응답이 수십 ms 밀린다
+
+    def handle_one_request(self) -> None:
+        self.connection.settimeout(KEEPALIVE_IDLE_SECONDS)   # 다음 요청을 기다리는 동안만 — 응답 전송에는 걸지 않는다
+        super().handle_one_request()
+
+    def send_response(self, code, message=None) -> None:
+        super().send_response(code, message)
+        # POST는 본문을 읽기 전에 거절하기도 한다 — 남은 본문이 다음 요청으로 읽히지 않게 응답 뒤 닫는다.
+        if self.command == "POST":
+            self.send_header("Connection", "close")
+
+    def log_error(self, fmt: str, *args) -> None:
+        if fmt.startswith("Request timed out"):
+            return   # 유휴 연결 정리 — 정상
+        super().log_error(fmt, *args)
 
     def log_message(self, fmt: str, *args) -> None:
         logging.warning("%s", fmt % args)   # log_error 경로(끊긴 연결 등)만 여기로 온다
@@ -444,14 +484,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_not_found()
             return
         content_type = mimetypes.guess_type(str(logo_path))[0] or "application/octet-stream"
+        body = logo_path.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(logo_path.stat().st_size))
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "public, max-age=86400")
         # 흰 바탕에서 안 보이는 로고 표시(2026-11-08, 증류 뷰어 등 /logos 프록시 소비처용). 프런트 칩과 같은 판정.
         self.send_header("X-Logo-Dark", logo_dark_header(logo_path.name))
         self.end_headers()
-        self.write_body(200, logo_path.read_bytes())
+        self.write_body(200, body)
 
     def query_values(self, query: dict[str, list[str]], key: str) -> list[str]:
         values: list[str] = []
@@ -466,6 +507,7 @@ class Handler(BaseHTTPRequestHandler):
             us_extended=us_extended,
             ticker_filter=self.query_values(query, "tickers"),
             compact=compact,
+            wait_quotes=not query_flag(query, "nowait"),
         )
 
     def api_health(self, query: dict[str, list[str]]) -> dict:
@@ -487,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_stats(self, query: dict[str, list[str]]) -> dict:
         us_extended = query_flag(query, "us_extended")
-        return load_stats(self.query_values(query, "tickers"), us_extended=us_extended)
+        return trim_floats(load_stats(self.query_values(query, "tickers"), us_extended=us_extended))
 
     def api_quote(self, query: dict[str, list[str]]) -> dict:
         # 애널리스트 컨센서스(목표가·업사이드·매수강도)를 8767 서비스에서 프록시.
@@ -742,14 +784,17 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, verb: str, handler) -> None:
         """GET/POST 공통 에러 처리: 끊긴 연결 무시, ValueError→400, 그 외→로그+500."""
         self._request_started_at = time.perf_counter()
+        self.connection.settimeout(None)
         try:
             handler()
         except ConnectionError:   # BrokenPipe·ConnectionReset — 응답을 받을 상대가 없다
+            self.close_connection = True
             return
         except ValueError as exc:
             self.send_json({"error": str(exc)}, 400)
         except Exception:
             logging.exception("%s %s failed", verb, self.path)
+            self.close_connection = True
             try:
                 self.send_json({"error": HTTPStatus.INTERNAL_SERVER_ERROR.phrase}, 500)
             except ConnectionError:

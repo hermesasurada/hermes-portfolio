@@ -105,6 +105,7 @@ def build_account_series(
     *,
     fixed_rate_date: str | None = None,
     exposure: dict[str, dict[str, float]] | None = None,
+    series_cache: dict[tuple[str, str], _Series] | None = None,
 ) -> list[dict]:
     """계좌의 일별 구성요소 시계열.
 
@@ -112,12 +113,20 @@ def build_account_series(
       fixed_rate_date : 고정환율 r0를 이 날 환율로(기본은 기준일)
       exposure        : 원화로 거래되는 해외 ETF의 통화 노출 {티커: {통화: 비중}} — 고정환율 값에서
                         그 비중만큼은 그날 환율 대신 r0로 본다(구성종목 기준 추정).
+    series_cache는 한 요청에서 여러 번 부를 때 읽은 가격 이력을 나눠 쓰는 사전이다(같은 연결 안에서만).
     """
     anchor = account_anchor(conn, account_id)
     if not anchor:
         return []
     today = today_kst().isoformat()
     since = _shift_days(anchor, PRICE_WARMUP_DAYS)
+    series_cache = {} if series_cache is None else series_cache
+
+    def load_series(ticker: str) -> _Series:
+        key = (ticker, since)
+        if key not in series_cache:
+            series_cache[key] = _load_series(conn, ticker, since)
+        return series_cache[key]
 
     # 계좌통화 — 원화 입출금을 고정환율로 옮길 때 기준. 컬럼이 없는 최소 스키마(테스트)는 KRW.
     account_columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)").fetchall()}
@@ -154,7 +163,7 @@ def build_account_series(
         currency_of.setdefault(ticker, str(t["currency"] or "KRW").upper())
 
     tickers = sorted(opening)
-    prices = {ticker: _load_series(conn, ticker, since) for ticker in tickers}
+    prices = {ticker: load_series(ticker) for ticker in tickers}
     # 세후 배당 수입(지급일, 금액, 통화) — 평가와 같은 역산 포지션·거래로 배당락일 보유분을 센다.
     dividends = account_dividend_payments(conn, account_id, anchor, today, opening, trades)
     fx: dict[str, _Series | None] = {}
@@ -163,7 +172,7 @@ def build_account_series(
     for currency in (set(currency_of.values()) | {str(f["currency"] or "KRW").upper() for f in flows}
                      | {account_currency} | {currency for _day, _net, currency in dividends}
                      | {currency for weights in exposure.values() for currency in weights}):
-        fx[currency] = None if currency == "KRW" else _load_series(conn, FX_TICKER_FOR.get(currency, f"{currency}KRW"), since)
+        fx[currency] = None if currency == "KRW" else load_series(FX_TICKER_FOR.get(currency, f"{currency}KRW"))
 
     def to_krw(amount: float, currency: str, day: str) -> float | None:
         series = fx.get(currency)

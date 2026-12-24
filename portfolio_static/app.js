@@ -203,24 +203,38 @@ function renderPortfolioRefresh() {
   renderTable();
 }
 
-async function refreshPortfolio({ shouldApply = () => true } = {}) {
+// 가진 값으로 먼저 그린 뒤(nowait) 덜 온 시세를 한 번 더 받는다(2026-12-24 사용자 승인 — 시세 캐시가 묵으면 첫 화면이
+// 최대 6초 기다렸다). 그 사이 더 새로 받았거나 연장 설정이 바뀌었으면 버린다. 실패하면 먼저 그린 값이 남는다.
+async function loadPendingQuotes(payload, options) {
+  if (!payload?.quotes_pending) return;
+  const loadedAt = portfolioLoadedAt;
+  const extended = usExtendedEnabled();
+  const update = await apiFetchPortfolio(extended, options).catch(() => null);
+  if (!update || loadInFlight || portfolioLoadedAt !== loadedAt || usExtendedEnabled() !== extended) return;
+  applyPortfolioRefresh(update);
+}
+
+function applyPortfolioRefresh(payload) {
+  if (usExtendedEnabled() && payload?.us_market?.include_extended) {
+    resetStatsForPriceMode();
+  }
+  mergePortfolioRefresh(payload);
+  portfolioLoadedAt = Date.now();
+  if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
+  renderPortfolioRefresh();
+}
+
+async function refreshPortfolio({ shouldApply = () => true, nowait = false } = {}) {
   if (loadInFlight) return loadInFlight;
   loadInFlight = (async () => {
-    const payload = await apiFetchPortfolio(usExtendedEnabled(), {
-      compact: true,
-      tickers: portfolioRefreshTickers(),
-    });
+    const options = { compact: true, tickers: portfolioRefreshTickers() };
+    const payload = await apiFetchPortfolio(usExtendedEnabled(), { ...options, nowait });
     // OFF/주기 변경 전에 시작된 자동 요청은 완료돼도 화면에 적용하지 않는다.
     // 연장 토글 등 사용자가 직접 요청한 갱신은 기본값으로 정상 적용한다.
     if (!shouldApply()) return;
-    if (usExtendedEnabled() && payload?.us_market?.include_extended) {
-      resetStatsForPriceMode();
-    }
-    mergePortfolioRefresh(payload);
-    portfolioLoadedAt = Date.now();
-    if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
-    renderPortfolioRefresh();
+    applyPortfolioRefresh(payload);
     if (transactionsExpanded) loadTransactions().catch(() => {});
+    setTimeout(loadPendingQuotes, 0, payload, options);   // loadInFlight가 풀린 뒤에
   })();
   try {
     await loadInFlight;
@@ -232,13 +246,14 @@ async function refreshPortfolio({ shouldApply = () => true } = {}) {
 async function load() {
   if (loadInFlight) return loadInFlight;
   loadInFlight = (async () => {
-    data = await apiFetchPortfolio(usExtendedEnabled());
+    data = await apiFetchPortfolio(usExtendedEnabled(), { nowait: true });
     portfolioLoadedAt = Date.now();
     restoreAccountSelection();
     if (!document.getElementById("tradeModal")?.open) syncTradeDateDefault();
     renderCurrencyFilter();
     render();
     if (transactionsExpanded) loadTransactions().catch(() => {});
+    setTimeout(loadPendingQuotes, 0, data, {});
   })();
   try {
     await loadInFlight;
@@ -254,7 +269,7 @@ let portfolioLoadedAt = 0;
 function refreshOnReturn() {
   if (document.visibilityState !== "visible" || !portfolioLoadedAt) return;
   if (Date.now() - portfolioLoadedAt <= RETURN_REFRESH_MS) return;
-  refreshPortfolio().catch(() => {});
+  refreshPortfolio({ nowait: true }).catch(() => {});
 }
 
 function normalizeAutoRefreshMode(value) {

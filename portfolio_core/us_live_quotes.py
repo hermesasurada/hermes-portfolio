@@ -406,7 +406,11 @@ def _fetch_us_live_quotes_now(
     return fresh
 
 
-def fetch_us_live_quotes(symbols: list[str], include_extended: bool, regular_hours: bool) -> dict[str, dict]:
+def fetch_us_live_quotes(
+    symbols: list[str], include_extended: bool, regular_hours: bool, pending: list[str] | None = None,
+) -> dict[str, dict]:
+    """미국 시세 {종목: 값}. 캐시가 없거나 너무 묵은 종목은 US_LIVE_WAIT_SECONDS까지 기다려 받는다.
+    pending을 주면 기다리지 않는다 — 지금 쓸 수 있는 값으로 답하고 아직 받는 중인 종목을 pending에 담는다."""
     mode = "regular" if regular_hours else "extended"
     now_ts = datetime.now().timestamp()
     fresh: dict[str, dict] = {}
@@ -436,7 +440,10 @@ def fetch_us_live_quotes(symbols: list[str], include_extended: bool, regular_hou
     if missing:
         # 받는 일은 늘 백그라운드에서 한다. 요청은 US_LIVE_WAIT_SECONDS만 기다리고, 그 안에 못 받으면
         # 같은 미국 거래일의 묵은 캐시로 답한다(없으면 DB 종가 — apply_us_live_prices가 그대로 둔다).
-        US_LIVE_REFRESH.run_and_wait([(symbol, mode) for symbol in missing], work, US_LIVE_WAIT_SECONDS)
+        keys = [(symbol, mode) for symbol in missing]
+        US_LIVE_REFRESH.run_and_wait(keys, work, US_LIVE_WAIT_SECONDS if pending is None else 0)
+        if pending is not None:
+            pending.extend(symbol for symbol, _ in keys if US_LIVE_REFRESH.in_flight((symbol, mode)))
         with US_LIVE_QUOTE_LOCK:
             for symbol in missing:
                 cached = US_LIVE_QUOTE_CACHE.get((symbol, mode))
@@ -453,6 +460,7 @@ def apply_us_live_prices(
     ticker_rows: list[sqlite3.Row],
     include_extended: bool,
     market_status: dict,
+    pending: list[str] | None = None,
 ) -> dict:
     regular_hours = bool(market_status.get("is_regular"))
     is_closed = bool(market_status.get("is_closed"))
@@ -476,7 +484,7 @@ def apply_us_live_prices(
         # 휴장(주말·공휴일) — 직전 장외 세션의 마지막 값을 되살린다.
         meta["restored_count"] = restore_extended_quotes(prices, us_tickers)
         return meta
-    live_quotes = fetch_us_live_quotes(us_tickers, include_extended or not regular_hours, regular_hours)
+    live_quotes = fetch_us_live_quotes(us_tickers, include_extended or not regular_hours, regular_hours, pending=pending)
     market_today = datetime.now(US_EASTERN).strftime("%Y-%m-%d")
     for ticker, live in live_quotes.items():
         current = prices.get(ticker)

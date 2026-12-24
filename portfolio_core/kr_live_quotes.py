@@ -135,11 +135,14 @@ def _fetch_nxt_now(targets: list[tuple[str, str]], now_ts: float) -> dict[str, d
     return result
 
 
-def fetch_nxt_quotes(tickers: list[str], now_ts: float | None = None) -> dict[str, dict]:
+def fetch_nxt_quotes(
+    tickers: list[str], now_ts: float | None = None, pending: list[str] | None = None,
+) -> dict[str, dict]:
     """{ticker: {price, market_state, trade_time}} — 미상장·실패 종목은 빠진다.
 
     캐시가 만료돼도 NXT_MAX_STALE_SECONDS 안이면 그 값을 바로 쓰고 갱신은 백그라운드로 넘긴다
-    (미국 시세와 같은 stale-while-revalidate). 30초마다 요청이 종목별 조회를 기다리지 않게."""
+    (미국 시세와 같은 stale-while-revalidate). 30초마다 요청이 종목별 조회를 기다리지 않게.
+    pending을 주면 fetch_us_live_quotes처럼 기다리지 않고 받는 중인 종목을 담는다."""
     now_ts = now_ts if now_ts is not None else datetime.now(KST).timestamp()
     targets: list[tuple[str, str]] = []
     refresh_later: list[tuple[str, str]] = []
@@ -170,7 +173,9 @@ def fetch_nxt_quotes(tickers: list[str], now_ts: float | None = None) -> dict[st
     if refresh_later:
         NXT_REFRESH.run(refresh_later, work)
     if targets:
-        NXT_REFRESH.run_and_wait(targets, work, NXT_WAIT_SECONDS)
+        NXT_REFRESH.run_and_wait(targets, work, NXT_WAIT_SECONDS if pending is None else 0)
+        if pending is not None:
+            pending.extend(target[0] for target in targets if NXT_REFRESH.in_flight(target))
         with _CACHE_LOCK:
             for ticker, _code in targets:
                 cached = _QUOTE_CACHE.get(ticker)
@@ -189,6 +194,7 @@ def apply_kr_live_prices(
     ticker_rows: list[sqlite3.Row],
     include_extended: bool,
     now: datetime | None = None,
+    pending: list[str] | None = None,
 ) -> dict:
     """KRX 종가 위에 NXT 연장가격을 얹는다. prices[ticker]를 제자리 갱신."""
     session = nxt_session_state(now)
@@ -216,7 +222,7 @@ def apply_kr_live_prices(
         meta["include_extended"] = bool(include_extended and meta["applied_count"])
         return meta
 
-    quotes = fetch_nxt_quotes(candidates)
+    quotes = fetch_nxt_quotes(candidates, pending=pending)
     for ticker, quote in quotes.items():
         current = prices.get(ticker)
         # 기준가는 오늘 KRX 종가 — 미국판의 regularMarketPrice와 같은 역할

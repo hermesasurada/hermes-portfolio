@@ -69,6 +69,27 @@ class UsLiveDeadlineTests(unittest.TestCase):
         wait_idle(m.US_LIVE_REFRESH)
         self.assertEqual(m.US_LIVE_QUOTE_CACHE[("MSFT", "regular")]["price"], 999.0)
 
+    def test_pending_list_answers_without_waiting(self):
+        """pending을 주면(첫 화면) 기다리지 않고 받는 중인 종목만 알린다. 다 받으면 다시 묻지 않는다."""
+        release = threading.Event()
+
+        def slow_batch(symbols):
+            release.wait(5)
+            return {s: {"symbol": s, "regularMarketPrice": 999.0, "marketState": "REGULAR"} for s in symbols}
+
+        m.yahoo_quote_batch = slow_batch
+        m.US_LIVE_WAIT_SECONDS = 3.0
+        pending = []
+        started = time.monotonic()
+        self.assertEqual(m.fetch_us_live_quotes(["MSFT"], False, True, pending=pending), {})
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(pending, ["MSFT"])
+        release.set()
+        wait_idle(m.US_LIVE_REFRESH)
+        pending = []
+        self.assertEqual(m.fetch_us_live_quotes(["MSFT"], False, True, pending=pending)["MSFT"]["price"], 999.0)
+        self.assertEqual(pending, [])
+
     def test_previous_day_cache_is_not_served_as_today(self):
         m.yahoo_quote_batch = lambda symbols: (_ for _ in ()).throw(OSError("nodename nor servname"))
         m.US_LIVE_QUOTE_CACHE[("AAPL", "regular")] = {"price": 100.0, "fetched_ts": time.time() - 3 * 86400}

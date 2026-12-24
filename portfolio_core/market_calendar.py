@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from .constants import CRYPTO_MARKETS, FX_TICKERS, KOREAN_SUFFIXES, MARKET_INDEXES
@@ -46,6 +47,9 @@ def _easter_date(year: int) -> date:
     return date(year, month, day)
 
 
+# 휴장 판정은 종목마다(700여 번) 같은 날짜를 되묻는다 — 결과를 기억한다(2026-12-24, 첫 화면 계산의 절반이었다).
+# 돌려주는 dict는 공유되므로 고쳐 쓰지 않는다.
+@lru_cache(maxsize=1024)
 def us_equity_calendar_day(day: date) -> dict:
     year = day.year
     closed = {
@@ -87,6 +91,7 @@ def _japanese_equinox_day(year: int, spring: bool) -> int:
     return int(base + 0.242194 * (year - 1980) - int((year - 1980) / 4))
 
 
+@lru_cache(maxsize=1024)
 def japan_equity_calendar_day(day: date) -> dict:
     """도쿄증권거래소 휴장일. 주말·국경일·대체휴일·연말연시를 포함한다."""
     year = day.year
@@ -223,6 +228,7 @@ KOREAN_LUNAR_BLOCK_HOLIDAYS = {"설날", "추석"}
 KOREAN_WEEKEND_SUBSTITUTE_HOLIDAYS = {"어린이날", "삼일절", "광복절", "개천절", "한글날", "제헌절", "부처님오신날", "성탄절"}
 
 
+@lru_cache(maxsize=64)
 def korean_exchange_holidays(year: int) -> dict[date, str]:
     """KRX·NXT 휴장일. 고정 공휴일 + 음력 공휴일 + 대체공휴일 + 연말 폐장일."""
     fixed = [
@@ -297,6 +303,7 @@ def _uk_substitute(holiday: date, taken: set[date]) -> date:
     return substitute
 
 
+@lru_cache(maxsize=256)
 def european_exchange_holidays(suffix: str, year: int) -> dict[date, str]:
     """유럽 거래소별 휴장일. 공통(신정·부활절·성탄)에 거래소 고유일을 더한다."""
     easter = _easter_date(year)

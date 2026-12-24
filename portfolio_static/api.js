@@ -18,6 +18,7 @@ function postJson(url, body) {
 function apiFetchPortfolio(usExtended, options = {}) {
   const query = new URLSearchParams({ us_extended: usExtended ? "1" : "0" });
   if (options.compact) query.set("compact", "1");
+  if (options.nowait) query.set("nowait", "1");   // 외부 시세를 기다리지 않고 가진 값으로 — 덜 온 시세가 있으면 quotes_pending
   const tickers = Array.from(new Set(options.tickers || [])).filter(Boolean).sort();
   if (tickers.length) query.set("tickers", tickers.join(","));
   return fetchJson(`/api/portfolio?${query.toString()}`);

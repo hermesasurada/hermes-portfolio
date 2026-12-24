@@ -61,6 +61,7 @@ def load_portfolio(
     logo_hint_fn: Callable[[str, str], dict[str, str | None]] | None = None,
     ticker_filter: Iterable[str] | None = None,
     compact: bool = False,
+    wait_quotes: bool = True,
 ) -> dict:
     logo_hint = logo_hint_fn or default_logo_hint
     requested_tickers = set(normalize_tickers(ticker_filter))
@@ -127,7 +128,7 @@ def load_portfolio(
         ).fetchall()
         prices = latest_prices(conn, sorted(selected_tickers) if compact else None)
 
-    snapshot = build_market_snapshot(prices, ticker_rows, us_extended)
+    snapshot = build_market_snapshot(prices, ticker_rows, us_extended, wait_quotes=wait_quotes)
     prices = snapshot["prices"]
     rates = snapshot["rates"]
 
@@ -214,6 +215,7 @@ def load_portfolio(
         "price_updated_at": price_cache_updated_at(),
         "us_market": snapshot["market_status"],
         "kr_market": snapshot.get("kr_market_status") or {},
+        "quotes_pending": snapshot["quotes_pending"],   # 화면이 이 값을 보고 한 번 더 받는다
         "totals": totals,
         "members": list(members.values()),
         "tickers": ticker_payload,

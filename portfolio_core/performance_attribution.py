@@ -148,10 +148,12 @@ def load_performance_attribution(
         )} | {currency for weights in exposure.values() for currency in weights}
 
         rows = []
+        series_cache: dict = {}   # 계좌마다 두 번씩 계산한다 — 같은 종목·환율 이력은 한 번만 읽는다
         for account in accounts:
             account_id = int(account["id"])
-            direct = build_account_series(conn, account_id, fixed_rate_date=base_day)
-            looked = build_account_series(conn, account_id, fixed_rate_date=base_day, exposure=exposure) if exposure else direct
+            direct = build_account_series(conn, account_id, fixed_rate_date=base_day, series_cache=series_cache)
+            looked = build_account_series(conn, account_id, fixed_rate_date=base_day, exposure=exposure,
+                                          series_cache=series_cache) if exposure else direct
             d0, d1 = _row_at(direct, base_day), _row_at(direct, end_day)
             l0, l1 = _row_at(looked, base_day), _row_at(looked, end_day)
             pnl = _profit(d1) - _profit(d0)

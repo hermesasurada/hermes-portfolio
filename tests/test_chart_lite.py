@@ -66,7 +66,7 @@ class LitePayloadMatchesFullTests(unittest.TestCase):
         def fake_connect():
             yield conn
 
-        def fake_live(prices, ticker_rows, include_extended, status):
+        def fake_live(prices, ticker_rows, include_extended, status, pending=None):
             if live_price is not None:
                 prices["AAA"] = {**prices.get("AAA", {}), "price": live_price, "date": "2099-01-01", "source": "yf-live"}
             return {"use_live": live_price is not None}

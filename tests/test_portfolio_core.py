@@ -2239,7 +2239,7 @@ def test_apply_us_live_prices_keeps_regular_change_when_extended_is_applied():
 
     original_fetch = price_module.fetch_us_live_quotes
     try:
-        price_module.fetch_us_live_quotes = lambda symbols, include_extended, regular_hours: {
+        price_module.fetch_us_live_quotes = lambda symbols, include_extended, regular_hours, pending=None: {
             "AAPL": {
                 "price": 210.0,
                 "source": "yf-pre",
