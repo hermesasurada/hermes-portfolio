@@ -279,21 +279,32 @@ def add_transaction(payload: dict, portfolio_loader: Callable[[], dict] | None =
     }
 
 
+def _transaction_id(payload: dict) -> int:
+    tx_id = int(payload.get("id") or 0)
+    if not tx_id:
+        raise ValueError("거래 id가 필요합니다.")
+    return tx_id
+
+
+def _lock_transaction_row(conn: sqlite3.Connection, tx_id: int):
+    """쓰기 잠금을 잡고 원장 행을 읽는다(수정·삭제 공용). 없는 거래면 ValueError."""
+    conn.execute("BEGIN IMMEDIATE")
+    ensure_transaction_columns(conn)
+    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+    if not row:
+        raise ValueError("존재하지 않는 거래입니다.")
+    return row
+
+
 def update_transaction(payload: dict, portfolio_loader: Callable[[], dict] | None = None) -> dict:
     """거래내역(원장) 레코드를 수정한다. 티커·계좌·종목명은 식별자라 고정하고, 거래일·유형·수량·
     단가·메모만 수정한다. 보유(holdings)는 거래의 순수 투영이 아니므로(과거 거래 일부만 입력되는
     설계) 기본은 원장만 고친다. payload['apply_to_holdings']가 참이고 원래 잔고에 반영됐던
     거래(apply_to_holdings=1)의 유형·수량·단가가 바뀌면, 옛 효과를 되돌린 뒤 새 값을 반영한다
     (2026-10-03 사용자 지시 — 화면이 수정 저장 때 한 번 묻는다). 원장·잔고·스냅샷은 한 트랜잭션."""
-    tx_id = int(payload.get("id") or 0)
-    if not tx_id:
-        raise ValueError("거래 id가 필요합니다.")
+    tx_id = _transaction_id(payload)
     with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        ensure_transaction_columns(conn)
-        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-        if not row:
-            raise ValueError("존재하지 않는 거래입니다.")
+        row = _lock_transaction_row(conn, tx_id)
         trade_date = parse_trade_date(payload.get("trade_date") or row["trade_date"])
         side = str(payload.get("side") or row["side"]).strip().upper()
         if side not in {"BUY", "SELL"}:
@@ -338,9 +349,7 @@ def update_transaction(payload: dict, portfolio_loader: Callable[[], dict] | Non
 def update_transaction_memo(payload: dict) -> dict:
     """거래 메모만 고친다(2026-10-16 사용자 지시 — 목록의 메모 아이콘에서 편집). 원장 값·잔고·스냅샷과
     무관하므로 다시 계산하지 않는다. 빈 메모는 NULL로 지워 아이콘이 사라지게 한다."""
-    tx_id = int(payload.get("id") or 0)
-    if not tx_id:
-        raise ValueError("거래 id가 필요합니다.")
+    tx_id = _transaction_id(payload)
     memo = clean_memo(payload.get("memo"))
     with connect() as conn:
         ensure_transaction_columns(conn)
@@ -355,15 +364,9 @@ def delete_transaction(payload: dict, portfolio_loader: Callable[[], dict] | Non
     거래의 순수 투영이 아니다). payload['apply_to_holdings']가 참이고 잔고에 반영됐던 거래
     (apply_to_holdings=1)면 그 효과를 잔고에서 되돌린다(2026-11-11 사용자 보고 — 중복 매수를 지웠는데
     잔고가 그대로였다. 화면이 삭제 때 한 번 묻는다). 원장·잔고·스냅샷은 한 트랜잭션."""
-    tx_id = int(payload.get("id") or 0)
-    if not tx_id:
-        raise ValueError("거래 id가 필요합니다.")
+    tx_id = _transaction_id(payload)
     with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        ensure_transaction_columns(conn)
-        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-        if not row:
-            raise ValueError("존재하지 않는 거래입니다.")
+        row = _lock_transaction_row(conn, tx_id)
         account_id = int(row["account_id"])
         revert_holdings = (
             parse_bool(payload.get("apply_to_holdings"), False)

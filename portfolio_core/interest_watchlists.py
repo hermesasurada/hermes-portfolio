@@ -281,19 +281,20 @@ def load_interest_watchlists() -> dict:
         ).fetchall()
         conn.commit()
 
+    def item_payload(row) -> dict:
+        return {
+            "ticker": row["ticker"],
+            "name": row["name"],
+            "currency": row["currency"] or ticker_currency(row["ticker"]),
+            "category": row["category"] or None,
+            "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
+            # 수집 종목으로 처음 등록한 날(관심목록 맨 끝 열, 2026-12-03 사용자 지시)
+            "added_date": row["added_date"],
+        }
+
     by_group: dict[int, list[dict]] = {}
     for row in items:
-        by_group.setdefault(int(row["group_id"]), []).append(
-            {
-                "ticker": row["ticker"],
-                "name": row["name"],
-                "currency": row["currency"] or ticker_currency(row["ticker"]),
-                "category": row["category"] or None,
-                "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
-                # 수집 종목으로 처음 등록한 날(관심목록 맨 끝 열, 2026-12-03 사용자 지시)
-                "added_date": row["added_date"],
-            }
-        )
+        by_group.setdefault(int(row["group_id"]), []).append(item_payload(row))
     fx_rank = {ticker: index for index, ticker in enumerate(FX_TICKERS)}
     for row in groups:
         # '환율' 그룹은 종목 순서를 옮길 수 없어 기본 순서 = 중요도(FX_TICKERS 순서, 2026-11-30 사용자 지시).
@@ -315,28 +316,34 @@ def load_interest_watchlists() -> dict:
             "id": OTHERS_GROUP_ID,
             "name": OTHERS_GROUP_NAME,
             "fixed": True,
-            "items": [
-                {
-                    "ticker": row["ticker"],
-                    "name": row["name"],
-                    "currency": row["currency"] or ticker_currency(row["ticker"]),
-                    "category": row["category"] or None,
-                    "asset_class": asset_types.get(row["ticker"]) or asset_class(row["ticker"], row["original_name"] or row["name"]),
-                    "added_date": row["added_date"],
-                }
-                for row in others
-            ],
+            "items": [item_payload(row) for row in others],
         }
     )
     return {"groups": result_groups, "group_aliases": migration.get("aliases", {})}
 
 
-def create_interest_group(payload: dict) -> dict:
+def _clean_group_name(payload: dict) -> str:
     name = str(payload.get("name") or "").strip()
     if not name:
         raise ValueError("그룹명을 입력해야 합니다.")
     if len(name) > 40:
         raise ValueError("그룹명은 40자 이내로 입력해야 합니다.")
+    return name
+
+
+def _group_name(conn, group_id: int) -> str:
+    """그룹 이름. 없는 그룹이면 ValueError."""
+    group = conn.execute(
+        "SELECT name FROM interest_watchlist_groups WHERE id = ?",
+        (group_id,),
+    ).fetchone()
+    if not group:
+        raise ValueError("그룹을 찾지 못했습니다.")
+    return group["name"]
+
+
+def create_interest_group(payload: dict) -> dict:
+    name = _clean_group_name(payload)
     with connect() as conn:
         duplicate = conn.execute(
             "SELECT 1 FROM interest_watchlist_groups WHERE name = ? COLLATE NOCASE",
@@ -360,21 +367,11 @@ def create_interest_group(payload: dict) -> dict:
 
 def rename_interest_group(payload: dict) -> dict:
     group_id = int(payload.get("group_id") or 0)
-    name = str(payload.get("name") or "").strip()
     if group_id <= 0:
         raise ValueError("이름을 변경할 그룹이 올바르지 않습니다.")
-    if not name:
-        raise ValueError("그룹명을 입력해야 합니다.")
-    if len(name) > 40:
-        raise ValueError("그룹명은 40자 이내로 입력해야 합니다.")
+    name = _clean_group_name(payload)
     with connect() as conn:
-        group = conn.execute(
-            "SELECT name FROM interest_watchlist_groups WHERE id = ?",
-            (group_id,),
-        ).fetchone()
-        if not group:
-            raise ValueError("그룹을 찾지 못했습니다.")
-        if is_favorite_group(group["name"]):
+        if is_favorite_group(_group_name(conn, group_id)):
             raise ValueError(f"{FAVORITE_GROUP_NAME} 그룹은 이름을 바꿀 수 없습니다.")
         duplicate = conn.execute(
             """
@@ -425,15 +422,10 @@ def delete_interest_group(payload: dict) -> dict:
     if group_id <= 0:
         raise ValueError("삭제할 그룹이 올바르지 않습니다.")
     with connect() as conn:
-        group = conn.execute(
-            "SELECT name FROM interest_watchlist_groups WHERE id = ?",
-            (group_id,),
-        ).fetchone()
-        if not group:
-            raise ValueError("그룹을 찾지 못했습니다.")
-        if protected_group_required_category(group["name"]):
+        group_name = _group_name(conn, group_id)
+        if protected_group_required_category(group_name):
             raise ValueError("지수/환율 그룹은 삭제할 수 없습니다.")
-        if is_favorite_group(group["name"]):
+        if is_favorite_group(group_name):
             raise ValueError(f"{FAVORITE_GROUP_NAME} 그룹은 삭제할 수 없습니다.")
         conn.execute("DELETE FROM interest_watchlist_items WHERE group_id = ?", (group_id,))
         conn.execute("DELETE FROM interest_watchlist_groups WHERE id = ?", (group_id,))
@@ -447,43 +439,20 @@ def add_interest_item(payload: dict) -> dict:
     if group_id <= 0 or not ticker:
         raise ValueError("그룹과 종목을 선택해야 합니다.")
     with connect() as conn:
-        group = conn.execute(
-            "SELECT name FROM interest_watchlist_groups WHERE id = ?",
-            (group_id,),
-        ).fetchone()
-        if not group:
-            raise ValueError("그룹을 찾지 못했습니다.")
+        group_name = _group_name(conn, group_id)
         ticker_row = conn.execute(
             "SELECT ticker, COALESCE(category, '') AS category FROM tickers WHERE UPPER(ticker) = ?",
             (ticker,),
         ).fetchone()
         if not ticker_row:
             raise ValueError("가격수집 대상에 등록된 종목만 추가할 수 있습니다.")
-        required_category = protected_group_required_category(group["name"])
+        required_category = protected_group_required_category(group_name)
         ticker_category = str(ticker_row["category"] or "").lower()
         if required_category and ticker_category != required_category:
             target_name = SPECIAL_GROUP_BY_CATEGORY[required_category]
             raise ValueError(f"{target_name} 그룹에는 해당 유형의 항목만 추가할 수 있습니다.")
-        if conn.execute(
-            "SELECT 1 FROM interest_watchlist_items WHERE group_id = ? AND ticker = ?",
-            (group_id, ticker),
-        ).fetchone():
+        if not insert_interest_item_if_missing(conn, group_id, ticker):
             raise ValueError("이미 이 그룹에 포함된 종목입니다.")
-        next_order = conn.execute(
-            """
-            SELECT COALESCE(MAX(sort_order), 0) + 10
-            FROM interest_watchlist_items
-            WHERE group_id = ?
-            """,
-            (group_id,),
-        ).fetchone()[0]
-        conn.execute(
-            """
-            INSERT INTO interest_watchlist_items (group_id, ticker, sort_order, created_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (group_id, ticker, next_order, now_text()),
-        )
         conn.commit()
     return load_interest_watchlists()
 
