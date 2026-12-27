@@ -1,15 +1,14 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import date, timedelta
 
-from .dates import today_kst
-from .db import connect
-from .dates import shift_months
-from .dividend_schedule import consolidated_dividend_events, event_schedule_date, load_dividend_plans
-from .earnings_history import collapse_near_earnings_events
 from . import company_events, etf_holdings
-from .dividend_schedule import parse_date
+from .dates import shift_months, today_kst
+from .db import connect
+from .dividend_schedule import consolidated_dividend_events, event_schedule_date, load_dividend_plans, parse_date
+from .earnings_history import collapse_near_earnings_events
 from .tickers import asset_class, ticker_scope
 
 
@@ -30,42 +29,33 @@ def _ticker_kind(ticker: str, *names: str | None, etf_cache: dict | None = None)
     return "stock"
 
 
-def load_schedule(
-    logo_hint_fn: Callable[[str, str], dict] | None = None,
-) -> dict:
-    """Return DB-backed earnings and dividend dates for the calendar modal."""
-    logo_hint = logo_hint_fn or _default_logo
-    today = today_kst()
-    first_of_month = today.replace(day=1)
-    start = shift_months(first_of_month, -12)
-    end = shift_months(first_of_month, 13) - timedelta(days=1)
-
-    with connect() as conn:
-        # Schema/backfill run at startup and when earnings are collected. A GET
-        # must not acquire the SQLite writer lock, even for INSERT OR IGNORE.
-        ticker_rows = conn.execute(
-            """
-            SELECT t.ticker,
-                   COALESCE(NULLIF(t.display_name, ''), t.name, t.ticker) AS name,
-                   t.name AS raw_name,
-                   t.category,
-                   t.currency,
-                   t.next_earnings_date,
-                   s.market_cap
-            FROM tickers t
-            LEFT JOIN ticker_stats_cache s ON s.ticker = t.ticker
-            WHERE t.category IN ('kr', 'overseas')
-              AND t.ticker IS NOT NULL
-              AND TRIM(t.ticker) <> ''
-            ORDER BY t.ticker
-            """
-        ).fetchall()
-        ticker_rows = [
-            row
-            for row in ticker_rows
+def _load_schedule_rows(conn, start: date, end: date) -> dict:
+    """일정표가 쓰는 행 묶음. 스키마 보강은 시작 때와 실적 수집 때 한다 — GET은 INSERT OR IGNORE라도
+    SQLite 쓰기 잠금을 잡지 않는다."""
+    ticker_rows = conn.execute(
+        """
+        SELECT t.ticker,
+               COALESCE(NULLIF(t.display_name, ''), t.name, t.ticker) AS name,
+               t.name AS raw_name,
+               t.category,
+               t.currency,
+               t.next_earnings_date,
+               s.market_cap
+        FROM tickers t
+        LEFT JOIN ticker_stats_cache s ON s.ticker = t.ticker
+        WHERE t.category IN ('kr', 'overseas')
+          AND t.ticker IS NOT NULL
+          AND TRIM(t.ticker) <> ''
+        ORDER BY t.ticker
+        """
+    ).fetchall()
+    window = (start.isoformat(), end.isoformat())
+    return {
+        "tickers": [
+            row for row in ticker_rows
             if _include_schedule_ticker(row["ticker"], row["name"], row["category"], row["currency"])
-        ]
-        owned = {
+        ],
+        "owned": {
             str(row["ticker"]).upper()
             for row in conn.execute(
                 """
@@ -75,8 +65,8 @@ def load_schedule(
                   AND ticker IS NOT NULL
                 """
             ).fetchall()
-        }
-        earnings_rows = conn.execute(
+        },
+        "earnings": conn.execute(
             """
             SELECT e.ticker, e.earnings_date, e.source, e.observed_at
             FROM earnings_events e
@@ -85,9 +75,9 @@ def load_schedule(
               AND date(e.earnings_date) BETWEEN ? AND ?
             ORDER BY date(e.earnings_date), e.ticker
             """,
-            (start.isoformat(), end.isoformat()),
-        ).fetchall()
-        actual_rows = conn.execute(
+            window,
+        ).fetchall(),
+        "dividends": conn.execute(
             """
             SELECT d.ticker, d.ex_date, d.pay_date, d.amount, d.currency,
                    d.source, d.fetched_at, d.declaration_date, d.record_date
@@ -97,9 +87,9 @@ def load_schedule(
               AND date(COALESCE(d.pay_date, d.ex_date)) BETWEEN ? AND ?
             ORDER BY date(COALESCE(d.pay_date, d.ex_date)), d.ticker
             """,
-            (start.isoformat(), end.isoformat()),
-        ).fetchall()
-        history_rows = conn.execute(
+            window,
+        ).fetchall(),
+        "dividend_history": conn.execute(
             """
             SELECT d.ticker, d.ex_date, d.pay_date, d.amount, d.currency,
                    d.source, d.fetched_at, d.declaration_date, d.record_date
@@ -110,11 +100,14 @@ def load_schedule(
               AND d.amount > 0
             ORDER BY d.ticker, date(COALESCE(d.pay_date, d.ex_date))
             """
-        ).fetchall()
-        plans = load_dividend_plans(conn)   # 회사가 밝힌 인상 계획 — 추정 행 금액에만 쓴다
+        ).fetchall(),
+        "plans": load_dividend_plans(conn),   # 회사가 밝힌 인상 계획 — 추정 행 금액에만 쓴다
+    }
 
+
+def _schedule_ticker_meta(ticker_rows) -> dict[str, dict]:
     etf_cache = etf_holdings._cache()
-    ticker_meta = {
+    return {
         str(row["ticker"]).upper(): {
             "ticker": str(row["ticker"]).upper(),
             "name": row["name"] or row["ticker"],
@@ -126,7 +119,10 @@ def load_schedule(
         }
         for row in ticker_rows
     }
-    earnings_rows = collapse_near_earnings_events(
+
+
+def _earnings_schedule(earnings_rows, ticker_meta: dict, owned: set[str], logo_hint) -> list[dict]:
+    collapsed = collapse_near_earnings_events(
         [dict(row) for row in earnings_rows],
         {
             ticker: meta["earnings_date"]
@@ -135,7 +131,7 @@ def load_schedule(
         },
     )
     earnings = []
-    for event in earnings_rows:
+    for event in collapsed:
         ticker = str(event["ticker"]).upper()
         meta = ticker_meta.get(ticker)
         if not meta:
@@ -150,11 +146,14 @@ def load_schedule(
             }
         )
     earnings.sort(key=lambda row: (row["earnings_date"], row["ticker"]))
+    return earnings
 
-    # 배당은 기준일과 지급일을 나눠 싣는다(2026-11-08 사용자 지시). 기준일은 record_date, 없으면 ex_date.
-    # date는 예전 소비자를 위해 지급일(없으면 배당락일)을 그대로 둔다.
+
+def _dividend_schedule(rows: dict, ticker_meta: dict, start: date, end: date, logo_hint) -> list[dict]:
+    """배당은 기준일과 지급일을 나눠 싣는다(2026-11-08 사용자 지시). 기준일은 record_date, 없으면 ex_date.
+    date는 예전 소비자를 위해 지급일(없으면 배당락일)을 그대로 둔다."""
     dividends = []
-    for event in consolidated_dividend_events(actual_rows, history_rows, plans):
+    for event in consolidated_dividend_events(rows["dividends"], rows["dividend_history"], rows["plans"]):
         schedule_date = event_schedule_date(event)
         base_date = parse_date(event.get("record_date") or event.get("ex_date"))
         in_range = [day for day in (schedule_date, base_date) if day and start <= day <= end]
@@ -177,7 +176,7 @@ def load_schedule(
                 "kind": meta["kind"],
                 "market_cap_currency": meta["market_cap_currency"],
                 "market_cap": meta["market_cap"],
-                "owned": ticker in owned,
+                "owned": ticker in rows["owned"],
                 "estimated": bool(event.get("pay_date_estimated")),
                 "base_estimated": bool(event.get("ex_date_estimated")) or estimated_source,
                 "amount": event.get("amount"),
@@ -185,14 +184,30 @@ def load_schedule(
                 "logo": logo_hint(ticker, meta["name"]),
             }
         )
-
     dividends.sort(key=lambda row: (row["date"] or row["base_date"], row["ticker"]))
+    return dividends
+
+
+def load_schedule(
+    logo_hint_fn: Callable[[str, str], dict] | None = None,
+) -> dict:
+    """Return DB-backed earnings and dividend dates for the calendar modal."""
+    logo_hint = logo_hint_fn or _default_logo
+    today = today_kst()
+    first_of_month = today.replace(day=1)
+    start = shift_months(first_of_month, -12)
+    end = shift_months(first_of_month, 13) - timedelta(days=1)
+
+    with connect() as conn:
+        rows = _load_schedule_rows(conn, start, end)
+    ticker_meta = _schedule_ticker_meta(rows["tickers"])
+    owned = rows["owned"]
     return {
         "today": today.isoformat(),
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "earnings": earnings,
-        "dividends": dividends,
+        "earnings": _earnings_schedule(rows["earnings"], ticker_meta, owned, logo_hint),
+        "dividends": _dividend_schedule(rows, ticker_meta, start, end, logo_hint),
         "catalysts": _catalysts(ticker_meta, owned, start, end, logo_hint),
         "general": _general_events(start, end),
     }
@@ -280,6 +295,5 @@ def _general_events(start, end) -> list[dict]:
 
 def company_events_plain(text) -> str:
     """볼트 위키링크 [[대상|표시]] → 표시, [[대상]] → 대상"""
-    import re
     text = re.sub(r"\[\[([^\]|]*)\|([^\]]*)\]\]", r"\2", str(text or ""))
     return re.sub(r"\[\[([^\]]*)\]\]", r"\1", text).strip()

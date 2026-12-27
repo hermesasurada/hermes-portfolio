@@ -292,70 +292,51 @@ def date_in_chart_window(value: str | None, start: date | None, end: date | None
     return parsed is not None and (start is None or parsed >= start) and (end is None or parsed <= end)
 
 
-def load_price_chart(
-    ticker: str,
-    us_extended: bool = False,
-    range_key: str | None = None,
-    start: str | None = None,
-    end: str | None = None,
-    lite: bool = False,
-) -> dict:
-    """lite=True(시세 팝오버, /api/chart?lite=1)는 봉·지표·일목·거래 마커를 계산하지 않고
-    시세 필드와 history_start/end만 낸다. 다른 서비스 여섯 곳이 쓰는 경로라 전체 계산(~40ms)을 건너뛴다."""
-    clean_ticker = (ticker or "").strip().upper()
-    if not clean_ticker:
-        raise ValueError("ticker is required")
+def _load_chart_rows(conn, clean_ticker: str, lite: bool):
+    """종목 정보·일봉·거래(매매 마커)·최신가를 한 연결에서 읽는다. lite는 거래를 읽지 않는다."""
+    meta = conn.execute(
+        """
+        SELECT ticker, COALESCE(NULLIF(display_name, ''), name) AS name, currency, category
+        FROM tickers
+        WHERE ticker = ?
+        """,
+        (clean_ticker,),
+    ).fetchone()
+    rows = conn.execute(
+        """
+        SELECT date, open, high, low, close, volume
+        FROM daily_prices
+        WHERE ticker = ? AND close IS NOT NULL
+        ORDER BY date
+        """,
+        (clean_ticker,),
+    ).fetchall()
+    transaction_rows = [] if lite else conn.execute(
+        """
+        SELECT
+            t.trade_date,
+            t.side,
+            t.qty,
+            t.price,
+            COALESCE(t.currency, tk.currency, '') AS currency,
+            COALESCE(t.member, a.member, '') AS member,
+            a.account_type,
+            a.name AS account_name
+        FROM transactions t
+        LEFT JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN tickers tk ON tk.ticker = t.ticker
+        WHERE upper(t.ticker) = ? AND COALESCE(t.hidden, 0) = 0
+        ORDER BY t.trade_date, t.id
+        """,
+        (clean_ticker,),
+    ).fetchall()
+    return meta, rows, transaction_rows, latest_prices(conn, [clean_ticker])
 
-    with connect() as conn:
-        meta = conn.execute(
-            """
-            SELECT ticker, COALESCE(NULLIF(display_name, ''), name) AS name, currency, category
-            FROM tickers
-            WHERE ticker = ?
-            """,
-            (clean_ticker,),
-        ).fetchone()
-        rows = conn.execute(
-            """
-            SELECT date, open, high, low, close, volume
-            FROM daily_prices
-            WHERE ticker = ? AND close IS NOT NULL
-            ORDER BY date
-            """,
-            (clean_ticker,),
-        ).fetchall()
-        transaction_rows = [] if lite else conn.execute(
-            """
-            SELECT
-                t.trade_date,
-                t.side,
-                t.qty,
-                t.price,
-                COALESCE(t.currency, tk.currency, '') AS currency,
-                COALESCE(t.member, a.member, '') AS member,
-                a.account_type,
-                a.name AS account_name
-            FROM transactions t
-            LEFT JOIN accounts a ON a.id = t.account_id
-            LEFT JOIN tickers tk ON tk.ticker = t.ticker
-            WHERE upper(t.ticker) = ? AND COALESCE(t.hidden, 0) = 0
-            ORDER BY t.trade_date, t.id
-            """,
-            (clean_ticker,),
-        ).fetchall()
-        base_prices = latest_prices(conn, [clean_ticker])
 
-    currency = meta["currency"] if meta and meta["currency"] else ticker_currency(clean_ticker)
-    market_status = us_market_status()
-    snapshot = build_market_snapshot(
-        base_prices,
-        [meta] if meta else [],
-        include_extended=us_extended,
-        market_status=market_status,
-    )
-    market_view = price_view(clean_ticker, currency, snapshot)
+def _chart_quote_fields(clean_ticker: str, meta, currency: str, market_view: dict, market_status: dict) -> dict:
+    """차트·시세 팝오버 공통의 시세 필드(전체·lite 응답의 머리)."""
     price_record = market_view["price_record"]
-    quote_fields = {
+    return {
         "ticker": clean_ticker,
         "name": (meta["name"] if meta and meta["name"] else clean_ticker),
         "currency": currency,
@@ -371,21 +352,22 @@ def load_price_chart(
         "change": market_view["change"],
         "change_pct": market_view["change_pct"],
         **price_fields(price_record),
-        "market": snapshot["market_status"],
+        "market": market_status,
     }
-    if lite:
-        last = rows[-1] if rows else None
-        last_close = float(last["close"]) if last else None
-        history_end = last["date"] if last else None
-        live_date = _live_chart_date(price_record, snapshot["market_status"], last_close)
-        if live_date and (history_end is None or live_date > history_end):
-            history_end = live_date   # 전체 경로에서 라이브 점이 붙는 경우와 같게
-        return {
-            **quote_fields,
-            "history_start": rows[0]["date"] if rows else history_end,
-            "history_end": history_end,
-            "range": str(range_key or "all").lower(),
-        }
+
+
+def _lite_history_bounds(rows, price_record: dict, market_status: dict) -> tuple[str | None, str | None]:
+    """lite 응답의 history_start·history_end — 전체 경로에서 라이브 점이 붙는 경우와 같게."""
+    last = rows[-1] if rows else None
+    history_end = last["date"] if last else None
+    live_date = _live_chart_date(price_record, market_status, float(last["close"]) if last else None)
+    if live_date and (history_end is None or live_date > history_end):
+        history_end = live_date
+    return (rows[0]["date"] if rows else history_end), history_end
+
+
+def _chart_points(rows) -> list[dict]:
+    """일봉 행 → 차트 점(종가·OHLCV·RSI·BB·이평·일 단위 일목)."""
     overlays = _chart_overlay_series(rows)
     rsi_values = rsi_series([float(row["close"]) for row in rows])
     points = []
@@ -402,8 +384,11 @@ def load_price_chart(
         if any(value is not None for value in overlay.values()):
             point.update({key: value for key, value in overlay.items() if value is not None})
         points.append(point)
-    _append_market_chart_point(price_record, snapshot["market_status"], points, rows)
-    _, calculation_end = price_chart_date_bounds(points, range_key, start, end)
+    return points
+
+
+def _attach_interval_ichimoku(points: list[dict], calculation_end: date | None) -> dict[str, list]:
+    """주·월 단위 일목 값을 점에 붙이고, 단위별 선행 예상경로를 돌려준다(계산은 calculation_end까지의 점으로)."""
     calculation_points = [p for p in points if calculation_end is None or p["date"] <= calculation_end.isoformat()]
     ichimoku_projection = {}
     for interval in ("day", "week", "month"):
@@ -415,31 +400,75 @@ def load_price_chart(
         if interval != "day":
             for point in points:
                 point.update(interval_overlay.get(point["date"], {}))
+    return ichimoku_projection
+
+
+def _chart_transactions(transaction_rows, fallback_currency: str, window_start: date | None, window_end: date | None) -> list[dict]:
+    """표시 구간 안의 매수·매도(매매 마커)."""
+    return [
+        {
+            "date": row["trade_date"],
+            "side": row["side"],
+            "qty": float(row["qty"]),
+            "price": float(row["price"]),
+            "currency": row["currency"] or fallback_currency,
+            "member": row["member"],
+            "account": account_label(row["member"], row["account_type"] or "", row["account_name"]),
+        }
+        for row in transaction_rows
+        if row["trade_date"] and row["side"] in {"BUY", "SELL"}
+        and date_in_chart_window(row["trade_date"], window_start, window_end)
+    ]
+
+
+def load_price_chart(
+    ticker: str,
+    us_extended: bool = False,
+    range_key: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    lite: bool = False,
+) -> dict:
+    """lite=True(시세 팝오버, /api/chart?lite=1)는 봉·지표·일목·거래 마커를 계산하지 않고
+    시세 필드와 history_start/end만 낸다. 다른 서비스 여섯 곳이 쓰는 경로라 전체 계산(~40ms)을 건너뛴다."""
+    clean_ticker = (ticker or "").strip().upper()
+    if not clean_ticker:
+        raise ValueError("ticker is required")
+
+    with connect() as conn:
+        meta, rows, transaction_rows, base_prices = _load_chart_rows(conn, clean_ticker, lite)
+
+    currency = meta["currency"] if meta and meta["currency"] else ticker_currency(clean_ticker)
+    snapshot = build_market_snapshot(
+        base_prices,
+        [meta] if meta else [],
+        include_extended=us_extended,
+        market_status=us_market_status(),
+    )
+    market_status = snapshot["market_status"]
+    market_view = price_view(clean_ticker, currency, snapshot)
+    price_record = market_view["price_record"]
+    quote_fields = _chart_quote_fields(clean_ticker, meta, currency, market_view, market_status)
+    range_text = str(range_key or "all").lower()
+    if lite:
+        history_start, history_end = _lite_history_bounds(rows, price_record, market_status)
+        return {**quote_fields, "history_start": history_start, "history_end": history_end, "range": range_text}
+
+    points = _chart_points(rows)
+    _append_market_chart_point(price_record, market_status, points, rows)
+    _, calculation_end = price_chart_date_bounds(points, range_key, start, end)
+    ichimoku_projection = _attach_interval_ichimoku(points, calculation_end)
     history_start = points[0]["date"] if points else None
     history_end = points[-1]["date"] if points else None
     points, window_start, window_end = price_chart_points_for_range(points, range_key, start, end)
-
     return {
         **quote_fields,
         "history_start": history_start,
         "history_end": history_end,
-        "range": str(range_key or "all").lower(),
+        "range": range_text,
         "ichimoku_projection": ichimoku_projection,
         "points": points,
-        "transactions": [
-            {
-                "date": row["trade_date"],
-                "side": row["side"],
-                "qty": float(row["qty"]),
-                "price": float(row["price"]),
-                "currency": row["currency"] or (meta["currency"] if meta and meta["currency"] else ticker_currency(clean_ticker)),
-                "member": row["member"],
-                "account": account_label(row["member"], row["account_type"] or "", row["account_name"]),
-            }
-            for row in transaction_rows
-            if row["trade_date"] and row["side"] in {"BUY", "SELL"}
-            and date_in_chart_window(row["trade_date"], window_start, window_end)
-        ],
+        "transactions": _chart_transactions(transaction_rows, currency, window_start, window_end),
     }
 
 
@@ -581,6 +610,142 @@ def _rebase_twr(points: list[dict]) -> None:
             point[key] = float(point.get(key) or 1.0) / base
 
 
+# 스냅샷 한 행의 구성요소 순서(_snapshot_components의 튜플) = 응답 point의 키 순서.
+# 3~5는 고정환율(기준일 환율), 6·7은 누적 세후 배당 수입(실제·고정환율).
+_POINT_KEYS = ("value", "trade_cash", "flow", "value_fixed", "trade_cash_fixed", "flow_fixed",
+               "dividend", "dividend_fixed")
+
+
+def _load_performance_rows(conn, cleaned_account_ids: list[int], start_date: str | None, end_date: str | None):
+    """계좌·보유·저장 스냅샷·비교지수 행을 한 연결에서 읽는다."""
+    account_filter, params = account_filter_clause(cleaned_account_ids)
+    account_rows = conn.execute(
+        f"""
+        SELECT a.id, a.member, a.account_type, a.name
+        FROM accounts a
+        {account_filter}
+        ORDER BY a.id
+        """,
+        params,
+    ).fetchall()
+    holding_rows = load_holding_rows(conn, cleaned_account_ids, positive_only=True)
+    selected = [int(row["id"]) for row in account_rows]
+    snapshot_rows = []
+    if selected:
+        ensure_value_snapshot_table(conn)   # 배당 컬럼이 없는 옛 DB도 읽을 수 있게
+        placeholders = ",".join("?" for _ in selected)
+        snapshot_rows = conn.execute(
+            f"""
+            SELECT account_id, date, holdings_value_krw, trade_cash_krw, flow_krw,
+                   holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw,
+                   dividend_krw, dividend_fixed_krw
+            FROM account_value_snapshots
+            WHERE account_id IN ({placeholders})
+            ORDER BY account_id, date
+            """,
+            selected,
+        ).fetchall()
+
+    index_tickers = list(PERFORMANCE_INDEXES)
+    placeholders = ",".join("?" for _ in index_tickers)
+    index_conditions = []
+    index_params: list[object] = []
+    if start_date:
+        index_conditions.append("date >= ?")
+        index_params.append(start_date)
+    if end_date:
+        index_conditions.append("date <= ?")
+        index_params.append(end_date)
+    index_date_sql = f"AND {' AND '.join(index_conditions)}" if index_conditions else ""
+    index_rows = conn.execute(
+        f"""
+        SELECT date, ticker, close
+        FROM daily_prices
+        WHERE ticker IN ({placeholders})
+          AND close IS NOT NULL
+          {index_date_sql}
+        ORDER BY ticker, date
+        """,
+        [*index_tickers, *index_params],
+    ).fetchall()
+    return account_rows, holding_rows, snapshot_rows, index_rows
+
+
+def _snapshot_components(snapshot_rows) -> dict[str, dict[str, tuple[float, ...]]]:
+    """계좌별 날짜→구성요소(_POINT_KEYS 순서). 고정환율 컬럼이 비어 있으면(재계산 전) 실제값으로,
+    배당이 비어 있으면 0(가격 수익률)으로 채운다."""
+    per_account: dict[str, dict[str, tuple[float, ...]]] = {}
+    for row in snapshot_rows:
+        value = float(row["holdings_value_krw"] or 0.0)
+        trade_cash = float(row["trade_cash_krw"] or 0.0)
+        flow = float(row["flow_krw"] or 0.0)
+        per_account.setdefault(str(row["account_id"]), {})[row["date"]] = (
+            value, trade_cash, flow,
+            float(row["holdings_value_fixed_krw"]) if row["holdings_value_fixed_krw"] is not None else value,
+            float(row["trade_cash_fixed_krw"]) if row["trade_cash_fixed_krw"] is not None else trade_cash,
+            float(row["flow_fixed_krw"]) if row["flow_fixed_krw"] is not None else flow,
+            float(row["dividend_krw"] or 0.0),
+            float(row["dividend_fixed_krw"] or 0.0),
+        )
+    return per_account
+
+
+def _merged_performance_points(
+    per_account: dict[str, dict[str, tuple[float, ...]]],
+    coverage_start: str | None,
+    start_date: str | None,
+    end_date: str | None,
+    detail: bool,
+) -> tuple[list[dict], dict[str, list[dict]]]:
+    """날짜 합집합 위에서 각 계좌의 마지막 값을 이월해 더한 합산 점과, detail이면 계좌별 점(전체 이력)."""
+    carried: dict[str, tuple[float, ...]] = {}
+    points: list[dict] = []
+    account_points: dict[str, list[dict]] = {aid: [] for aid in per_account} if detail else {}
+    for day in sorted({d for series in per_account.values() for d in series}):
+        for aid, series in per_account.items():
+            if day in series:
+                carried[aid] = series[day]
+                if detail:
+                    # 시간가중 체인이 흐름(trade_cash·flow)을 알아야 매수가 수익으로 잡히지 않는다.
+                    # 배당은 수익이라 체인의 분자에 들어간다(외부 흐름 아님).
+                    account_points[aid].append({"date": day, **dict(zip(_POINT_KEYS, series[day]))})
+        if coverage_start and day < coverage_start:
+            continue
+        if start_date and day < start_date:
+            continue
+        if end_date and day > end_date:
+            continue
+        if len(carried) < len(per_account):
+            continue
+        value = sum(item[0] for item in carried.values())
+        if value > 0:
+            points.append({
+                "date": day,
+                "value": value,
+                **{key: sum(item[index] for item in carried.values())
+                   for index, key in enumerate(_POINT_KEYS) if index},
+            })
+    return points, account_points
+
+
+def _index_series(index_rows, chart_start: str | None) -> dict[str, dict]:
+    """비교지수는 계좌 선이 그려지는 구간으로 자른다. 지수는 daily_prices 전체를
+    들고 있어서(2016~) 기간 '전체'에선 X축이 계좌 이력보다 훨씬 앞에서 시작하고,
+    프런트가 첫 점 기준으로 리베이스하므로 지수만 다른 출발선에서 그려진다."""
+    indexes: dict[str, dict] = {}
+    for ticker, rows_iter in groupby(index_rows, key=lambda row: row["ticker"]):
+        indexes[ticker] = {
+            "ticker": ticker,
+            "name": MARKET_INDEXES.get(ticker, {}).get("name", ticker),
+            "points": [
+                {"date": row["date"], "value": float(row["close"])}
+                for row in rows_iter
+                if not chart_start or row["date"] >= chart_start
+            ],
+        }
+    return indexes
+
+
 def load_account_performance(
     account_ids: list[str] | None = None,
     *,
@@ -598,119 +763,15 @@ def load_account_performance(
     points에 함께 실어 두어 나중에 현금 포함 성과·TWR을 프런트가 조합할 수 있다.
     """
     cleaned_account_ids = clean_account_ids(account_ids)
-    account_filter, params = account_filter_clause(cleaned_account_ids)
     start_date, end_date = performance_date_bounds(range_key, start, end)
-
     with connect() as conn:
-        account_rows = conn.execute(
-            f"""
-            SELECT a.id, a.member, a.account_type, a.name
-            FROM accounts a
-            {account_filter}
-            ORDER BY a.id
-            """,
-            params,
-        ).fetchall()
-        holding_rows = load_holding_rows(conn, cleaned_account_ids, positive_only=True)
-        selected = [int(row["id"]) for row in account_rows]
-        snapshot_rows = []
-        if selected:
-            ensure_value_snapshot_table(conn)   # 배당 컬럼이 없는 옛 DB도 읽을 수 있게
-            placeholders = ",".join("?" for _ in selected)
-            snapshot_rows = conn.execute(
-                f"""
-                SELECT account_id, date, holdings_value_krw, trade_cash_krw, flow_krw,
-                       holdings_value_fixed_krw, trade_cash_fixed_krw, flow_fixed_krw,
-                       dividend_krw, dividend_fixed_krw
-                FROM account_value_snapshots
-                WHERE account_id IN ({placeholders})
-                ORDER BY account_id, date
-                """,
-                selected,
-            ).fetchall()
+        account_rows, holding_rows, snapshot_rows, index_rows = _load_performance_rows(
+            conn, cleaned_account_ids, start_date, end_date)
 
-        index_tickers = list(PERFORMANCE_INDEXES)
-        placeholders = ",".join("?" for _ in index_tickers)
-        index_conditions = []
-        index_params: list[object] = []
-        if start_date:
-            index_conditions.append("date >= ?")
-            index_params.append(start_date)
-        if end_date:
-            index_conditions.append("date <= ?")
-            index_params.append(end_date)
-        index_date_sql = f"AND {' AND '.join(index_conditions)}" if index_conditions else ""
-        index_rows = conn.execute(
-            f"""
-            SELECT date, ticker, close
-            FROM daily_prices
-            WHERE ticker IN ({placeholders})
-              AND close IS NOT NULL
-              {index_date_sql}
-            ORDER BY ticker, date
-            """,
-            [*index_tickers, *index_params],
-        ).fetchall()
-
-    # 계좌별 날짜→값, 그리고 날짜 합집합 위에서 이월 합산.
-    # 튜플 3~5는 고정환율(기준일 환율) 구성요소 — 컬럼이 비어 있으면(재계산 전) 실제값으로 대체.
-    # 6·7은 누적 세후 배당 수입(실제·고정환율) — 비어 있으면 0(가격 수익률).
-    per_account: dict[str, dict[str, tuple[float, ...]]] = {}
-    for row in snapshot_rows:
-        value = float(row["holdings_value_krw"] or 0.0)
-        trade_cash = float(row["trade_cash_krw"] or 0.0)
-        flow = float(row["flow_krw"] or 0.0)
-        per_account.setdefault(str(row["account_id"]), {})[row["date"]] = (
-            value, trade_cash, flow,
-            float(row["holdings_value_fixed_krw"]) if row["holdings_value_fixed_krw"] is not None else value,
-            float(row["trade_cash_fixed_krw"]) if row["trade_cash_fixed_krw"] is not None else trade_cash,
-            float(row["flow_fixed_krw"]) if row["flow_fixed_krw"] is not None else flow,
-            float(row["dividend_krw"] or 0.0),
-            float(row["dividend_fixed_krw"] or 0.0),
-        )
-    all_dates = sorted({d for series in per_account.values() for d in series})
+    per_account = _snapshot_components(snapshot_rows)
     # 모든 선택 계좌에 값이 생긴 날부터 — 그 전엔 합계가 계좌 일부만 담아 왜곡된다
     coverage_start = max((min(series) for series in per_account.values() if series), default=None)
-    carried: dict[str, tuple[float, ...]] = {}
-    points: list[dict] = []
-    account_points: dict[str, list[dict]] = {aid: [] for aid in per_account} if detail else {}
-    for day in all_dates:
-        for aid, series in per_account.items():
-            if day in series:
-                carried[aid] = series[day]
-                if detail:
-                    account_points[aid].append({
-                        "date": day,
-                        "value": series[day][0],
-                        "trade_cash": series[day][1],   # 시간가중 체인이 흐름을 알아야 매수가 수익으로 잡히지 않는다
-                        "flow": series[day][2],
-                        "value_fixed": series[day][3],
-                        "trade_cash_fixed": series[day][4],
-                        "flow_fixed": series[day][5],
-                        "dividend": series[day][6],   # 수익이라 체인의 분자에 들어간다(외부 흐름 아님)
-                        "dividend_fixed": series[day][7],
-                    })
-        if coverage_start and day < coverage_start:
-            continue
-        if start_date and day < start_date:
-            continue
-        if end_date and day > end_date:
-            continue
-        if len(carried) < len(per_account):
-            continue
-        value = sum(item[0] for item in carried.values())
-        if value > 0:
-            points.append({
-                "date": day,
-                "value": value,
-                "trade_cash": sum(item[1] for item in carried.values()),
-                "flow": sum(item[2] for item in carried.values()),
-                "value_fixed": sum(item[3] for item in carried.values()),
-                "trade_cash_fixed": sum(item[4] for item in carried.values()),
-                "flow_fixed": sum(item[5] for item in carried.values()),
-                "dividend": sum(item[6] for item in carried.values()),
-                "dividend_fixed": sum(item[7] for item in carried.values()),
-            })
+    points, account_points = _merged_performance_points(per_account, coverage_start, start_date, end_date, detail)
     # 시간가중 지수 — 선택 계좌 전부에 현금 입출금이 있으면 정식(외부 흐름만),
     # 아니면 증권 기준(매수·매도를 외부 흐름으로). 체인은 전체 이력에서 잇고
     # 표시 구간 첫 점을 1.0으로 다시 맞춘다(구간 밖 수익률이 안으로 새지 않게).
@@ -719,43 +780,25 @@ def load_account_performance(
     if points:
         _attach_twr(points, twr_basis)
         _rebase_twr(points)
-    if detail:
-        for aid, series in account_points.items():
-            _attach_twr(series, "full" if has_flows.get(aid) else "securities")
-            # 보유가 생기기 전(입금만 있고 종목은 없던 구간)은 선으로 그리지 않는다 —
-            # 합산 points가 value>0부터 시작하는 것과 같은 기준
-            held_start = next((p["date"] for p in series if p["value"] > 0), None)
-            account_points[aid] = [
-                p for p in series
-                if (not held_start or p["date"] >= held_start)
-                and (not start_date or p["date"] >= start_date)
-                and (not end_date or p["date"] <= end_date)
-            ]
-            _rebase_twr(account_points[aid])
+    for aid, series in account_points.items():
+        _attach_twr(series, "full" if has_flows.get(aid) else "securities")
+        # 보유가 생기기 전(입금만 있고 종목은 없던 구간)은 선으로 그리지 않는다 —
+        # 합산 points가 value>0부터 시작하는 것과 같은 기준
+        held_start = next((p["date"] for p in series if p["value"] > 0), None)
+        account_points[aid] = [
+            p for p in series
+            if (not held_start or p["date"] >= held_start)
+            and (not start_date or p["date"] >= start_date)
+            and (not end_date or p["date"] <= end_date)
+        ]
+        _rebase_twr(account_points[aid])
 
     account_names = {
         str(row["id"]): f"{row['member']} · {account_label(row['member'], row['account_type'], row['name'])}"
         for row in account_rows
     }
-    # 비교지수는 계좌 선이 그려지는 구간으로 자른다. 지수는 daily_prices 전체를
-    # 들고 있어서(2016~) 기간 '전체'에선 X축이 계좌 이력보다 훨씬 앞에서 시작하고,
-    # 프런트가 첫 점 기준으로 리베이스하므로 지수만 다른 출발선에서 그려진다.
     series_starts = [points[0]["date"]] if points else []
-    if detail:
-        series_starts += [pts[0]["date"] for pts in account_points.values() if pts]
-    chart_start = min(series_starts) if series_starts else None
-    indexes: dict[str, dict] = {}
-    for ticker, rows_iter in groupby(index_rows, key=lambda row: row["ticker"]):
-        indexes[ticker] = {
-            "ticker": ticker,
-            "name": MARKET_INDEXES.get(ticker, {}).get("name", ticker),
-            "points": [
-                {"date": row["date"], "value": float(row["close"])}
-                for row in rows_iter
-                if not chart_start or row["date"] >= chart_start
-            ],
-        }
-
+    series_starts += [pts[0]["date"] for pts in account_points.values() if pts]
     return {
         "accounts": [
             {
@@ -781,5 +824,5 @@ def load_account_performance(
             for account_id in account_names
             if len(account_points.get(account_id, [])) >= 2
         ] if detail else [],
-        "indexes": indexes,
+        "indexes": _index_series(index_rows, min(series_starts) if series_starts else None),
     }

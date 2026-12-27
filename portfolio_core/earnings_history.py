@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from .dates import parse_iso_date
 
 # Yahoo 실적일은 예상 윈도우 시작/끝·타임존으로 며칠씩 흔들린다.

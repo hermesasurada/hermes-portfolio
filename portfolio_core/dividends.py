@@ -62,34 +62,30 @@ def entitled_quantity(current_qty: float, trades: list[tuple[str, str, float]], 
     return max(0.0, current_qty + adjustment)
 
 
-def load_dividends(account_ids: list[str] | None = None) -> dict:
-    cleaned_account_ids = clean_account_ids(account_ids)
-
-    start = dividend_list_start(_today())
-    end = _today() + timedelta(days=DIVIDEND_LOOKAHEAD_DAYS)
-    raw_start = start - timedelta(days=140)  # 지급일 없는 일본 배당락 이벤트 후보 포함
-
-    with connect() as conn:
-        holding_rows = load_holding_rows(conn, cleaned_account_ids)
-        # 배당락 이후 거래 — 지급 예정 배당의 수량을 '배당락일 기준 보유'로 되돌리는 데 쓴다.
-        # 잔고에 반영된 거래(apply_to_holdings=1)만 본다: 현재 잔고에서 거꾸로 빼고 더하는 계산이라
-        # 잔고를 바꾸지 않은 이력 보강분을 섞으면 이중으로 빠진다.
-        trade_rows = conn.execute(
-            f"""
-            SELECT account_id, ticker, trade_date, side, qty
-            FROM transactions
-            WHERE COALESCE(apply_to_holdings, 1) = 1 AND trade_date >= ?
-              {"AND account_id IN (" + ",".join("?" for _ in cleaned_account_ids) + ")" if cleaned_account_ids else ""}
-            """,
-            [raw_start.isoformat(), *cleaned_account_ids],
-        ).fetchall()
-    trades_by_holding: dict[tuple[str, str], list[tuple[str, str, float]]] = {}
+def _trades_by_holding(conn, cleaned_account_ids: list[int], since: date) -> dict[tuple[str, str], list[tuple[str, str, float]]]:
+    """배당락 이후 거래 — 지급 예정 배당의 수량을 '배당락일 기준 보유'로 되돌리는 데 쓴다.
+    잔고에 반영된 거래(apply_to_holdings=1)만 본다: 현재 잔고에서 거꾸로 빼고 더하는 계산이라
+    잔고를 바꾸지 않은 이력 보강분을 섞으면 이중으로 빠진다."""
+    trade_rows = conn.execute(
+        f"""
+        SELECT account_id, ticker, trade_date, side, qty
+        FROM transactions
+        WHERE COALESCE(apply_to_holdings, 1) = 1 AND trade_date >= ?
+          {"AND account_id IN (" + ",".join("?" for _ in cleaned_account_ids) + ")" if cleaned_account_ids else ""}
+        """,
+        [since.isoformat(), *cleaned_account_ids],
+    ).fetchall()
+    trades: dict[tuple[str, str], list[tuple[str, str, float]]] = {}
     for trade in trade_rows:
-        trades_by_holding.setdefault((str(trade["account_id"]), str(trade["ticker"])), []).append(
+        trades.setdefault((str(trade["account_id"]), str(trade["ticker"])), []).append(
             (str(trade["trade_date"]), str(trade["side"]).upper(), float(trade["qty"] or 0))
         )
+    return trades
 
-    holdings = [
+
+def _candidate_holdings(holding_rows, trades_by_holding: dict) -> list[dict]:
+    """배당을 받을 수 있는 보유 행. 지금 0주라도 최근 거래가 있으면 후보 — 배당락 뒤에 전량 팔았어도 그 배당은 받는다."""
+    return [
         {
             "account_id": str(row["account_id"]),
             "member": row["member"],
@@ -101,17 +97,17 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
             "currency": row["currency"] or ticker_currency(row["ticker"]),
         }
         for row in holding_rows
-        # 지금 0주라도 최근 거래가 있으면 후보 — 배당락 뒤에 전량 팔았어도 그 배당은 받는다.
         if row["ticker"] and (
             float(row["qty"] or 0) > 0 or (str(row["account_id"]), str(row["ticker"])) in trades_by_holding
         )
     ]
-    tickers = sorted({row["ticker"] for row in holdings})
 
-    with connect() as conn:
-        prices = latest_prices(conn)
-        placeholders = ",".join("?" for _ in tickers) if tickers else "''"
-        event_rows = conn.execute(
+
+def _load_event_data(conn, tickers: list[str], raw_start: date, end: date) -> dict:
+    """보유 종목의 배당 이벤트(목록 구간·전체 이력)와 수집 시각·지표·정기 회차·인상 계획."""
+    placeholders = ",".join("?" for _ in tickers) if tickers else "''"
+    return {
+        "event_rows": conn.execute(
             f"""
             SELECT ticker, ex_date, pay_date, amount, currency, source, fetched_at
             FROM dividend_events
@@ -119,9 +115,9 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
               AND date(COALESCE(pay_date, ex_date)) BETWEEN ? AND ?
             ORDER BY date(COALESCE(pay_date, ex_date)), ticker
             """,
-            [*tickers, raw_start.isoformat(), end.isoformat()] if tickers else [raw_start.isoformat(), end.isoformat()],
-        ).fetchall()
-        history_rows = conn.execute(
+            [*tickers, raw_start.isoformat(), end.isoformat()],
+        ).fetchall(),
+        "history_rows": conn.execute(
             f"""
             SELECT ticker, ex_date, pay_date, amount, currency, source, fetched_at
             FROM dividend_events
@@ -129,45 +125,91 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
               AND amount IS NOT NULL
             ORDER BY ticker, date(COALESCE(pay_date, ex_date))
             """,
-            tickers if tickers else [],
-        ).fetchall()
-        cache_rows = conn.execute(
+            tickers,
+        ).fetchall(),
+        "cache_rows": conn.execute(
             f"""
             SELECT ticker, fetched_at, status
             FROM ticker_dividend_cache
             WHERE ticker IN ({placeholders})
             """,
-            tickers if tickers else [],
-        ).fetchall()
-        stats_rows = conn.execute(
+            tickers,
+        ).fetchall(),
+        "stats_by_ticker": {row["ticker"]: row for row in conn.execute(
             f"""
             SELECT ticker, dividend_yield, dividend_growth_5y
             FROM ticker_stats_cache
             WHERE ticker IN ({placeholders})
             """,
-            tickers if tickers else [],
-        ).fetchall()
-        regular_series, raise_eligible = load_regular_series(conn, tickers)
-        plans = load_dividend_plans(conn, tickers)
+            tickers,
+        ).fetchall()},
+        "regular": load_regular_series(conn, tickers),
+        "plans": load_dividend_plans(conn, tickers),
+    }
+
+
+def _dividend_row(event: dict, holding: dict, qty: float, rate: float, stats) -> dict:
+    """배당 회차 × 보유 계좌 한 줄 — 세전·세금·세후(현지통화)와 세후 원화."""
+    currency = event["currency"] or ticker_currency(event["ticker"])
+    amount = _float_value(event["amount"])
+    tax_rate = _tax_rate(currency, holding["account_type"])
+    gross = amount * qty if amount is not None else None
+    tax = gross * tax_rate / 100 if gross is not None else None
+    net = gross - tax if gross is not None and tax is not None else None
+    return {
+        "pay_date": event["pay_date"],
+        "ex_date": event["ex_date"],
+        "pay_date_estimated": bool(event.get("pay_date_estimated")),
+        "ex_date_estimated": bool(event.get("ex_date_estimated")),
+        "member": holding["member"],
+        "target": holding["member"],   # 대상은 사람 이름만 (계좌구분 제외)
+        "account_id": holding["account_id"],
+        "ticker": event["ticker"],
+        "currency": currency,
+        "name": holding["name"],
+        "amount": amount,
+        "qty": qty,
+        "holding_qty": holding["qty"],   # 지금 보유 — qty(배당락일 기준)와 다르면 화면이 알려 준다
+        "gross": gross,
+        "tax": tax,
+        "tax_rate": tax_rate,
+        "net": net,
+        "fx_rate": rate if currency != "KRW" else None,
+        "net_krw": net * rate if net is not None else None,
+        "dividend_yield": stats["dividend_yield"] if stats else None,
+        "dividend_growth_5y": stats["dividend_growth_5y"] if stats else None,
+        "source": event["source"],
+        "raise_marker": event.get("raise_marker"),
+    }
+
+
+def load_dividends(account_ids: list[str] | None = None) -> dict:
+    cleaned_account_ids = clean_account_ids(account_ids)
+    today = _today()
+    start = dividend_list_start(today)
+    end = today + timedelta(days=DIVIDEND_LOOKAHEAD_DAYS)
+    raw_start = start - timedelta(days=140)  # 지급일 없는 일본 배당락 이벤트 후보 포함
+
+    with connect() as conn:
+        trades_by_holding = _trades_by_holding(conn, cleaned_account_ids, raw_start)
+        holdings = _candidate_holdings(load_holding_rows(conn, cleaned_account_ids), trades_by_holding)
+        data = _load_event_data(conn, sorted({row["ticker"] for row in holdings}), raw_start, end)
+        rates = fx_rates(latest_prices(conn))   # FX_TICKERS 기반 전 통화 — 수동 dict는 CNY/TWD 누락 버그가 있었다
 
     holdings_by_ticker: dict[str, list[dict]] = {}
     for holding in holdings:
         holdings_by_ticker.setdefault(holding["ticker"], []).append(holding)
-    stats_by_ticker = {row["ticker"]: row for row in stats_rows}
 
-    rates = fx_rates(prices)   # FX_TICKERS 기반 전 통화 — 수동 dict는 CNY/TWD 누락 버그가 있었다
-    rows = []
     dividend_events = [
-        event for event in consolidated_dividend_events(event_rows, history_rows, plans)
+        event for event in consolidated_dividend_events(data["event_rows"], data["history_rows"], data["plans"])
         if start <= (event_schedule_date(event) or start) <= end
     ]
     # 분기배당 기업의 증액(확정·예정) 표시 — 개별 기업만(ETF 분배금 제외)
-    annotate_raise_markers(dividend_events, regular_series, _today(), raise_eligible)
+    regular_series, raise_eligible = data["regular"]
+    annotate_raise_markers(dividend_events, regular_series, today, raise_eligible)
+    rows = []
     for event in dividend_events:
-        stats = stats_by_ticker.get(event["ticker"])
-        currency = event["currency"] or ticker_currency(event["ticker"])
-        amount = _float_value(event["amount"])
-        rate = rates.get(currency, 1.0)
+        rate = rates.get(event["currency"] or ticker_currency(event["ticker"]), 1.0)
         for holding in holdings_by_ticker.get(event["ticker"], []):
             qty = entitled_quantity(
                 holding["qty"],
@@ -176,42 +218,11 @@ def load_dividends(account_ids: list[str] | None = None) -> dict:
             )
             if qty <= 0:
                 continue  # 배당락일에 들고 있지 않았다(그 뒤에 샀거나, 그 전에 다 팔았다)
-            tax_rate = _tax_rate(currency, holding["account_type"])
-            gross = amount * qty if amount is not None else None
-            tax = gross * tax_rate / 100 if gross is not None else None
-            net = gross - tax if gross is not None and tax is not None else None
-            net_krw = net * rate if net is not None else None
-            rows.append(
-                {
-                    "pay_date": event["pay_date"],
-                    "ex_date": event["ex_date"],
-                    "pay_date_estimated": bool(event.get("pay_date_estimated")),
-                    "ex_date_estimated": bool(event.get("ex_date_estimated")),
-                    "member": holding["member"],
-                    "target": holding["member"],   # 대상은 사람 이름만 (계좌구분 제외)
-                    "account_id": holding["account_id"],
-                    "ticker": event["ticker"],
-                    "currency": currency,
-                    "name": holding["name"],
-                    "amount": amount,
-                    "qty": qty,
-                    "holding_qty": holding["qty"],   # 지금 보유 — qty(배당락일 기준)와 다르면 화면이 알려 준다
-                    "gross": gross,
-                    "tax": tax,
-                    "tax_rate": tax_rate,
-                    "net": net,
-                    "fx_rate": rate if currency != "KRW" else None,
-                    "net_krw": net_krw,
-                    "dividend_yield": stats["dividend_yield"] if stats else None,
-                    "dividend_growth_5y": stats["dividend_growth_5y"] if stats else None,
-                    "source": event["source"],
-                    "raise_marker": event.get("raise_marker"),
-                }
-            )
+            rows.append(_dividend_row(event, holding, qty, rate, data["stats_by_ticker"].get(event["ticker"])))
     rows.sort(key=lambda row: (row["pay_date"] or "", row["ex_date"] or "", row["ticker"], row["account_id"]))
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "updated_at": max((row["fetched_at"] for row in cache_rows), default=None),
+        "updated_at": max((row["fetched_at"] for row in data["cache_rows"]), default=None),
         "rows": rows,
     }

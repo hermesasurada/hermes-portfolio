@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from .tickers import normalize_tickers
-
 from datetime import datetime, timedelta
 
 from .db import connect
@@ -14,7 +12,72 @@ from .technical_stats import (
     calculate_price_adjusted_indicators,
     load_technical_stats_cache,
 )
+from .tickers import normalize_tickers
 from .us_live_quotes import us_market_status
+
+
+def _load_extended_inputs(conn, clean_tickers: list[str]):
+    """연장 시세로 지표를 다시 계산할 때 쓰는 종목 행·최신가·최근 일봉."""
+    placeholders = ",".join("?" for _ in clean_tickers)
+    ticker_rows = conn.execute(
+        f"""
+        SELECT ticker, COALESCE(NULLIF(display_name, ''), name) AS name, currency
+        FROM tickers
+        WHERE ticker IN ({placeholders})
+        ORDER BY ticker
+        """,
+        clean_tickers,
+    ).fetchall()
+    prices = latest_prices(conn, clean_tickers)
+    cutoff = (datetime.now(KST).date() - timedelta(days=PRICE_ADJUSTED_LOOKBACK_DAYS)).isoformat()
+    price_rows: dict[str, list] = {ticker: [] for ticker in clean_tickers}
+    for row in conn.execute(
+        f"""
+        SELECT ticker, date, close, high, low
+        FROM daily_prices
+        WHERE ticker IN ({placeholders})
+          AND date >= ?
+          AND close IS NOT NULL
+        ORDER BY ticker, date
+        """,
+        [*clean_tickers, cutoff],
+    ).fetchall():
+        price_rows[row["ticker"]].append(row)
+    return ticker_rows, prices, price_rows
+
+
+def _apply_extended_prices(technical: dict, ticker_rows, prices: dict, price_rows: dict, market_status: dict) -> None:
+    """현재가가 연장 시세인 종목의 RSI·BB·이격을 그 가격으로 다시 계산해 technical에 덮는다."""
+    snapshot = build_market_snapshot(
+        prices,
+        ticker_rows,
+        include_extended=True,
+        market_status=market_status,
+    )
+    if not snapshot["market_status"].get("include_extended"):
+        return
+    for row in ticker_rows:
+        ticker = row["ticker"]
+        price_record = snapshot["prices"].get(ticker, {})
+        current_price = price_record.get("price")
+        extended_price = price_record.get("extended_price")
+        current_date = price_record.get("date")
+        if (
+            current_price is None
+            or extended_price is None
+            or not current_date
+            or float(current_price) != float(extended_price)
+            or not price_rows.get(ticker)
+        ):
+            continue
+        technical[ticker] = {
+            **technical.get(ticker, {}),
+            **calculate_price_adjusted_indicators(
+                price_rows[ticker],
+                float(current_price),
+                str(current_date),
+            ),
+        }
 
 
 def load_stats(tickers: list[str], us_extended: bool = False) -> dict:
@@ -32,8 +95,6 @@ def load_stats(tickers: list[str], us_extended: bool = False) -> dict:
         and not market_status.get("is_closed")
     )
     ticker_rows = []
-    prices = {}
-    price_rows: dict[str, list] = {ticker: [] for ticker in clean_tickers}
     with connect() as conn:
         technical = load_technical_stats_cache(conn, clean_tickers)
         # The stats tab must stay read-only/low-latency. Fundamental refreshes
@@ -41,62 +102,9 @@ def load_stats(tickers: list[str], us_extended: bool = False) -> dict:
         fundamentals = fetch_fundamentals(conn, clean_tickers, refresh_stale=False)
         raise_status = dividend_raise_status(conn, clean_tickers, datetime.now(KST).date())
         if apply_extended:
-            placeholders = ",".join("?" for _ in clean_tickers)
-            ticker_rows = conn.execute(
-                f"""
-                SELECT ticker, COALESCE(NULLIF(display_name, ''), name) AS name, currency
-                FROM tickers
-                WHERE ticker IN ({placeholders})
-                ORDER BY ticker
-                """,
-                clean_tickers,
-            ).fetchall()
-            prices = latest_prices(conn, clean_tickers)
-            cutoff = (datetime.now(KST).date() - timedelta(days=PRICE_ADJUSTED_LOOKBACK_DAYS)).isoformat()
-            rows = conn.execute(
-                f"""
-                SELECT ticker, date, close, high, low
-                FROM daily_prices
-                WHERE ticker IN ({placeholders})
-                  AND date >= ?
-                  AND close IS NOT NULL
-                ORDER BY ticker, date
-                """,
-                [*clean_tickers, cutoff],
-            ).fetchall()
-            for row in rows:
-                price_rows[row["ticker"]].append(row)
-
+            ticker_rows, prices, price_rows = _load_extended_inputs(conn, clean_tickers)
     if apply_extended and ticker_rows:
-        snapshot = build_market_snapshot(
-            prices,
-            ticker_rows,
-            include_extended=True,
-            market_status=market_status,
-        )
-        if snapshot["market_status"].get("include_extended"):
-            for row in ticker_rows:
-                ticker = row["ticker"]
-                price_record = snapshot["prices"].get(ticker, {})
-                current_price = price_record.get("price")
-                extended_price = price_record.get("extended_price")
-                current_date = price_record.get("date")
-                if (
-                    current_price is None
-                    or extended_price is None
-                    or not current_date
-                    or float(current_price) != float(extended_price)
-                    or not price_rows.get(ticker)
-                ):
-                    continue
-                technical[ticker] = {
-                    **technical.get(ticker, {}),
-                    **calculate_price_adjusted_indicators(
-                        price_rows[ticker],
-                        float(current_price),
-                        str(current_date),
-                    ),
-                }
+        _apply_extended_prices(technical, ticker_rows, prices, price_rows, market_status)
 
     stats: dict[str, dict] = {}
     for ticker in clean_tickers:

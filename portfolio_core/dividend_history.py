@@ -559,6 +559,150 @@ def _korean_deferred_final_dates(event_rows: list) -> set[date]:
     return deferred
 
 
+def _history_anchor_month(event_rows: list, ticker: str) -> int | None:
+    """해외 역년결산/신규배당 종목의 anchor — 오버라이드 우선, 없으면 가장 이른 배당 회차의 월."""
+    anchor_month = DIVIDEND_ANCHOR_MONTH_OVERRIDES.get(str(ticker or "").upper())
+    for event in event_rows:
+        if anchor_month:
+            break
+        first_date = _entitlement_date(event)
+        if first_date is not None:
+            anchor_month = first_date.month
+            break
+    return anchor_month
+
+
+def _history_event_items(event, ticker: str, entitlement_date: date, attributed_year: int, is_final: bool,
+                         splits: list[dict]) -> list[dict]:
+    """DB 배당 행 하나 → 화면 이벤트(정기·특별 성분이 섞인 행은 성분마다 하나)."""
+    raw_amount = float(event["amount"])
+    # 일본 종목은 원천(yfinance 이력)이 지급일을 주지 않는다 — 기준일 + 3개월
+    # 말일(영업일)의 관례로 채우고 추정 표시를 단다. 일정 탭이 쓰던 규칙과 같은 함수.
+    pay_date = _history_date(event["pay_date"])
+    pay_date_estimated = False
+    if pay_date is None and str(ticker or "").upper().endswith(".T"):
+        pay_date = estimated_jp_pay_date(entitlement_date)
+        pay_date_estimated = True
+    distribution_type = _distribution_type_override(ticker, event)
+    items = []
+    for component_amount, special_override in _dividend_components(ticker, entitlement_date, raw_amount):
+        if distribution_type == "capital_gain" and special_override is None:
+            special_override = True
+        amount, split_factor = split_adjusted_amount(
+            component_amount, entitlement_date, event["source"], splits, display=True
+        )
+        items.append(
+            {
+                "date": entitlement_date,
+                "year": attributed_year,
+                "amount": amount,
+                "raw_amount": component_amount,
+                "split_factor": split_factor,
+                "source": event["source"],
+                "declaration_date": _history_date(event["declaration_date"]),
+                "ex_date": _history_date(event["ex_date"]),
+                "pay_date": pay_date,
+                "pay_date_estimated": pay_date_estimated,
+                "is_final": is_final and special_override is not True,
+                "special_override": special_override,
+                "distribution_type": distribution_type,
+            }
+        )
+    return items
+
+
+def _label_cycle(cycle: list[dict]) -> None:
+    label_year = cycle[0]["date"].year
+    for item in cycle:
+        item["year"] = label_year
+
+
+def _relabel_by_raise_cycle(regular_events: list[dict], fiscal_end_month: int) -> None:
+    """비역년 회계연도 종목: 같은 주당배당금 사이클(최대 4회)을 한 배당연도로 본다.
+    예: NOC 2023-05~2024-02의 $1.87 네 회차는 모두 2023년 그룹. 한 해에 여러 번 증액되어
+    같은 라벨에 4회를 초과해 몰리면 역년 기준으로 fallback한다(DE는 이 때문에 오버라이드로 뺐다)."""
+    # 배당년도는 인상월에 시작한다. 같은 금액이 4회를 넘어 이어지면
+    # (수년 동결) 앞에서 4개씩 자르면 현재 인상월과 어긋나 잘린 해가
+    # 생긴다(WAB 2021). 인상월이 돌아오면 새 해를 연다.
+    raise_month = fiscal_end_month % 12 + 1
+    cycle: list[dict] = []
+    previous_amount: float | None = None
+    for event in regular_events:
+        amount = float(event["amount"])
+        same_cycle = _same_dividend_cycle_amount(amount, previous_amount)
+        new_dividend_year = bool(cycle) and event["date"].month == raise_month
+        # 직전 회차와 300일 넘게 떨어진 회차는 새 해다 — 연배당이 몇 년 동결이면(CCJ 0.08×4년,
+        # LDO.MI 0.14×3년, 로레알 2019·2020) 같은 금액 묶음이 여러 해를 한 행으로 합쳤다(2026-10-30).
+        annual_gap = bool(cycle) and (event["date"] - cycle[-1]["date"]).days > 300
+        if cycle and (len(cycle) >= 4 or not same_cycle or new_dividend_year or annual_gap):
+            _label_cycle(cycle)
+            cycle = []
+        cycle.append(event)
+        previous_amount = amount
+    if cycle:
+        _label_cycle(cycle)
+
+    def to_calendar_year(events: list[dict]) -> None:
+        for event in events:
+            event["year"] = event["date"].year
+
+    overfull_years = {
+        year for year, count in Counter(event["year"] for event in regular_events).items()
+        if count > 4
+    }
+    latest_event_year = max(event["date"].year for event in regular_events)
+    if any(year >= latest_event_year - 2 for year in overfull_years):
+        to_calendar_year(regular_events)
+    elif overfull_years:
+        to_calendar_year([event for event in regular_events if event["year"] in overfull_years])
+        if any(
+            year >= latest_event_year - 2 and count > 4
+            for year, count in Counter(event["year"] for event in regular_events).items()
+        ):
+            to_calendar_year(regular_events)
+    # 그래도 한 해에 4회를 넘으면 앞 회차를 앞 해로 민다.
+    for _ in range(20):
+        counts = Counter(event["year"] for event in regular_events)
+        overfull = [year for year, count in counts.items() if count > 4]
+        if not overfull:
+            break
+        for year in overfull:
+            year_events = sorted(
+                (event for event in regular_events if event["year"] == year),
+                key=lambda item: item["date"],
+            )
+            for event in year_events[:max(0, len(year_events) - 4)]:
+                event["year"] = year - 1
+
+
+def _relabel_by_majority(regular_events: list[dict]) -> None:
+    """같은 라벨로 묶인 회차들을 그중 회차가 가장 많은 역년으로 옮긴다. 동률이면 더 늦은 해."""
+    cycles: dict[int, list[dict]] = {}
+    for event in regular_events:
+        cycles.setdefault(event["year"], []).append(event)
+    for cycle_events in cycles.values():
+        year_counts = Counter(event["date"].year for event in cycle_events)
+        majority_year = max(year_counts, key=lambda year: (year_counts[year], year))
+        for event in cycle_events:
+            event["year"] = majority_year
+
+
+def _special_events_follow_regular(events: list[dict]) -> None:
+    """특별배당의 귀속연도는 직전 정기 회차(없으면 직후)를 따라 같은 그룹에 표시."""
+    for index, event in enumerate(events):
+        if not event["is_special"]:
+            continue
+        anchor = next(
+            (events[j] for j in range(index - 1, -1, -1) if not events[j]["is_special"]),
+            None,
+        ) or next(
+            (events[j] for j in range(index + 1, len(events)) if not events[j]["is_special"]),
+            None,
+        )
+        if anchor:
+            event["year"] = anchor["year"]
+
+
 def _attributed_history_events(
     event_rows: list,
     ticker: str,
@@ -568,19 +712,12 @@ def _attributed_history_events(
     calendar_year: bool = False,
     korean_fund: bool = False,
     fixed_fiscal: bool = False,
-) -> tuple[list[dict], int]:
-    """DB 행 → 귀속연도가 매겨진 이벤트 목록 + 결산배당 횟수."""
-    # 해외 역년결산/신규배당 종목의 anchor — 오버라이드 우선, 없으면 가장 이른 배당 회차의 월
+) -> list[dict]:
+    """DB 행 → 귀속연도가 매겨진 이벤트 목록."""
+    symbol = str(ticker or "").upper()
     anchor_month = None
     if not is_korean and not fiscal_end_month and not calendar_year:
-        anchor_month = DIVIDEND_ANCHOR_MONTH_OVERRIDES.get(str(ticker or "").upper())
-        for event in event_rows:
-            if anchor_month:
-                break
-            first_date = _entitlement_date(event)
-            if first_date is not None:
-                anchor_month = first_date.month
-                break
+        anchor_month = _history_anchor_month(event_rows, ticker)
 
     # ETF 분배금은 결산배당이 아니다 — 1월 분배를 직전 해로 넘기지 않는다
     deferred_finals = _korean_deferred_final_dates(event_rows) if is_korean and not korean_fund else set()
@@ -593,57 +730,8 @@ def _attributed_history_events(
         )
         if entitlement_date is None or attributed_year is None:
             continue
-        raw_amount = float(event["amount"])
-        # 일본 종목은 원천(yfinance 이력)이 지급일을 주지 않는다 — 기준일 + 3개월
-        # 말일(영업일)의 관례로 채우고 추정 표시를 단다. 일정 탭이 쓰던 규칙과 같은 함수.
-        pay_date = _history_date(event["pay_date"])
-        pay_date_estimated = False
-        if pay_date is None and str(ticker or "").upper().endswith(".T"):
-            pay_date = estimated_jp_pay_date(entitlement_date)
-            pay_date_estimated = True
-        distribution_type = _distribution_type_override(ticker, event)
-        for component_amount, special_override in _dividend_components(
-            ticker, entitlement_date, raw_amount
-        ):
-            if distribution_type == "capital_gain" and special_override is None:
-                special_override = True
-            amount, split_factor = split_adjusted_amount(
-                component_amount, entitlement_date, event["source"], splits, display=True
-            )
-            events.append(
-                {
-                    "date": entitlement_date,
-                    "year": attributed_year,
-                    "amount": amount,
-                    "raw_amount": component_amount,
-                    "split_factor": split_factor,
-                    "source": event["source"],
-                    "declaration_date": _history_date(event["declaration_date"]),
-                    "ex_date": _history_date(event["ex_date"]),
-                    "pay_date": pay_date,
-                    "pay_date_estimated": pay_date_estimated,
-                    "is_final": is_final and special_override is not True,
-                    "special_override": special_override,
-                    "distribution_type": distribution_type,
-                }
-            )
+        events.extend(_history_event_items(event, ticker, entitlement_date, attributed_year, is_final, splits))
 
-    # 비역년 회계연도 종목은 먼저 같은 주당배당금 사이클(최대 4회)을 한
-    # 배당연도로 본다. 예: NOC 2023-05~2024-02의 $1.87 네 회차는 모두
-    # 2023년 그룹. 단, 한 해에 여러 번 증액되어 같은 라벨에 4회를
-    # 초과해 몰리면 역년 기준으로 fallback한다(DE는 이 때문에 오버라이드로 뺐다).
-    # 동률이면 더 늦은 해. 한국·오버라이드(예: NVDA)는 기존 라벨 유지.
-    relabel = (
-        not is_korean
-        and not calendar_year
-        and not fixed_fiscal
-        and str(ticker or "").upper() not in FISCAL_END_MONTH_OVERRIDES
-        and str(ticker or "").upper() not in PAY_DATE_YEAR_TICKERS
-        # anchor를 명시한 종목은 그 라벨이 곧 사업연도다. 다수결 재라벨을 태우면
-        # 회차가 2회뿐인 해(HSBC 2021~2022)에서 동률→늦은 해로 밀려 이웃 사업연도와
-        # 한 행으로 합쳐진다.
-        and str(ticker or "").upper() not in DIVIDEND_ANCHOR_MONTH_OVERRIDES
-    )
     # 특별배당은 사이클·연간 계산을 흔들지 않도록 먼저 표시하고 정기 회차만
     # 재라벨한다(COST 2023-12 $15가 $1.02 사이클을 끊던 회귀).
     # 한국은 '소액 분기 + 대액 기말' 관례라 기말 확대가 오인되기 쉬워 제외
@@ -658,93 +746,30 @@ def _attributed_history_events(
             event["distribution_type"] = "special" if event["is_special"] else "income"
     regular_events = [event for event in events if not event["is_special"]]
 
+    # 한국·오버라이드(예: NVDA)는 기존 라벨 유지.
+    relabel = (
+        not is_korean
+        and not calendar_year
+        and not fixed_fiscal
+        and symbol not in FISCAL_END_MONTH_OVERRIDES
+        and symbol not in PAY_DATE_YEAR_TICKERS
+        # anchor를 명시한 종목은 그 라벨이 곧 사업연도다. 다수결 재라벨을 태우면
+        # 회차가 2회뿐인 해(HSBC 2021~2022)에서 동률→늦은 해로 밀려 이웃 사업연도와
+        # 한 행으로 합쳐진다.
+        and symbol not in DIVIDEND_ANCHOR_MONTH_OVERRIDES
+    )
     if relabel and regular_events:
         if fiscal_end_month:
-            # 배당년도는 인상월에 시작한다. 같은 금액이 4회를 넘어 이어지면
-            # (수년 동결) 앞에서 4개씩 자르면 현재 인상월과 어긋나 잘린 해가
-            # 생긴다(WAB 2021). 인상월이 돌아오면 새 해를 연다.
-            raise_month = fiscal_end_month % 12 + 1
-            cycle: list[dict] = []
-            previous_amount: float | None = None
-            for event in regular_events:
-                amount = float(event["amount"])
-                same_cycle = _same_dividend_cycle_amount(amount, previous_amount)
-                new_dividend_year = bool(cycle) and event["date"].month == raise_month
-                # 직전 회차와 300일 넘게 떨어진 회차는 새 해다 — 연배당이 몇 년 동결이면(CCJ 0.08×4년,
-                # LDO.MI 0.14×3년, 로레알 2019·2020) 같은 금액 묶음이 여러 해를 한 행으로 합쳤다(2026-10-30).
-                annual_gap = bool(cycle) and (event["date"] - cycle[-1]["date"]).days > 300
-                if cycle and (len(cycle) >= 4 or not same_cycle or new_dividend_year or annual_gap):
-                    label_year = cycle[0]["date"].year
-                    for item in cycle:
-                        item["year"] = label_year
-                    cycle = []
-                cycle.append(event)
-                previous_amount = amount
-            if cycle:
-                label_year = cycle[0]["date"].year
-                for item in cycle:
-                    item["year"] = label_year
-            overfull_years = {
-                year for year, count in Counter(event["year"] for event in regular_events).items()
-                if count > 4
-            }
-            latest_event_year = max(event["date"].year for event in regular_events)
-            if any(year >= latest_event_year - 2 for year in overfull_years):
-                for event in regular_events:
-                    event["year"] = event["date"].year
-            elif overfull_years:
-                for event in regular_events:
-                    if event["year"] in overfull_years:
-                        event["year"] = event["date"].year
-                if any(
-                    year >= latest_event_year - 2 and count > 4
-                    for year, count in Counter(event["year"] for event in regular_events).items()
-                ):
-                    for event in regular_events:
-                        event["year"] = event["date"].year
-            for _ in range(20):
-                counts = Counter(event["year"] for event in regular_events)
-                overfull = [year for year, count in counts.items() if count > 4]
-                if not overfull:
-                    break
-                for year in overfull:
-                    year_events = sorted(
-                        (event for event in regular_events if event["year"] == year),
-                        key=lambda item: item["date"],
-                    )
-                    for event in year_events[:max(0, len(year_events) - 4)]:
-                        event["year"] = year - 1
+            _relabel_by_raise_cycle(regular_events, fiscal_end_month)
         else:
-            cycles: dict[int, list[dict]] = {}
-            for event in regular_events:
-                cycles.setdefault(event["year"], []).append(event)
-            for cycle_events in cycles.values():
-                year_counts = Counter(event["date"].year for event in cycle_events)
-                majority_year = max(year_counts, key=lambda year: (year_counts[year], year))
-                for event in cycle_events:
-                    event["year"] = majority_year
+            _relabel_by_majority(regular_events)
 
     for event in events:
-        year_override = DIVIDEND_YEAR_OVERRIDES.get(
-            (str(ticker or "").upper(), event["date"].isoformat())
-        )
+        year_override = DIVIDEND_YEAR_OVERRIDES.get((symbol, event["date"].isoformat()))
         if year_override is not None:
             event["year"] = year_override
 
-    # 특별배당의 귀속연도는 직전 정기 회차(없으면 직후)를 따라 같은 그룹에 표시
-    for index, event in enumerate(events):
-        if not event["is_special"]:
-            continue
-        anchor = next(
-            (events[j] for j in range(index - 1, -1, -1) if not events[j]["is_special"]),
-            None,
-        ) or next(
-            (events[j] for j in range(index + 1, len(events)) if not events[j]["is_special"]),
-            None,
-        )
-        if anchor:
-            event["year"] = anchor["year"]
-
+    _special_events_follow_regular(events)
     return events
 
 
@@ -943,6 +968,77 @@ def _history_summary(
     }
 
 
+def _load_history_rows(conn, clean_ticker: str, history_start: date):
+    """종목 행, 중복을 거른 배당 행, 분할 행. 모르는 종목이면 ValueError."""
+    ticker_row = conn.execute(
+        "SELECT ticker, name, display_name, currency FROM tickers WHERE UPPER(ticker) = ?",
+        (clean_ticker,),
+    ).fetchone()
+    if not ticker_row:
+        raise ValueError("unknown ticker")
+    event_rows = conn.execute(
+        """
+        SELECT ex_date, record_date, pay_date, declaration_date, amount, currency, source
+        FROM dividend_events
+        WHERE ticker = ?
+          AND amount IS NOT NULL
+          AND amount > 0
+          AND date(COALESCE(record_date, ex_date, pay_date)) >= ?
+        ORDER BY date(COALESCE(record_date, ex_date, pay_date))
+        """,
+        (ticker_row["ticker"], history_start.isoformat()),
+    ).fetchall()
+    split_rows = [
+        dict(row) for row in conn.execute(
+            """
+            SELECT split_date, ratio, source
+            FROM stock_splits
+            WHERE ticker = ?
+            ORDER BY split_date
+            """,
+            (ticker_row["ticker"],),
+        ).fetchall()
+    ]
+    # 동일통화 중복 병합은 분할보정 후 금액 비교가 필요해 splits를 전달
+    return ticker_row, dedupe_dividend_event_rows(event_rows, split_rows), split_rows
+
+
+def _regular_adjusted_series(symbol: str, event_rows: list, split_rows: list[dict]) -> list[dict]:
+    """인상 감지용 (기준일, 분할조정 금액) 시계열 — 자본이득 분배·특별배당 성분은 뺀다."""
+    adjusted_events = []
+    for event in event_rows:
+        event_date = _entitlement_date(event)
+        if event_date is None:
+            continue
+        if _distribution_type_override(symbol, event) == "capital_gain":
+            continue
+        for component_amount, special_override in _dividend_components(symbol, event_date, float(event["amount"])):
+            if special_override is True:
+                continue
+            amount, _factor = split_adjusted_amount(
+                component_amount, event_date, event["source"], split_rows, display=True
+            )
+            adjusted_events.append({"date": event_date, "amount": amount})
+    adjusted_events.sort(key=lambda item: item["date"])
+    return adjusted_events
+
+
+def _complete_dividend_years(totals: dict, payment_counts: dict, expected_payments_by_year: dict,
+                             active_year: int, frequency: int, monthly_distribution: bool) -> set[int]:
+    """회차가 다 찬 지난 배당연도. 월분배는 금액이 있고 회차가 최소 기준 이상인 해."""
+    if monthly_distribution:
+        return {
+            year for year, total in totals.items()
+            if year < active_year
+            and total > 0
+            and payment_counts.get(year, 0) >= MONTHLY_COMPLETE_YEAR_MIN_PAYMENTS
+        }
+    return {
+        year for year, count in payment_counts.items()
+        if year < active_year and count >= expected_payments_by_year.get(year, frequency)
+    }
+
+
 def load_dividend_history(ticker: str) -> dict:
     """배당이력 팝업 응답 — 조회 → 귀속 → 연간집계 → 파생지표 → 직렬화."""
     clean_ticker = str(ticker or "").strip().upper()
@@ -952,80 +1048,36 @@ def load_dividend_history(ticker: str) -> dict:
     today = _today()
     history_start = dividend_history_start()
     with connect() as conn:
-        ticker_row = conn.execute(
-            "SELECT ticker, name, display_name, currency FROM tickers WHERE UPPER(ticker) = ?",
-            (clean_ticker,),
-        ).fetchone()
-        if not ticker_row:
-            raise ValueError("unknown ticker")
-        event_rows = conn.execute(
-            """
-            SELECT ex_date, record_date, pay_date, declaration_date, amount, currency, source
-            FROM dividend_events
-            WHERE ticker = ?
-              AND amount IS NOT NULL
-              AND amount > 0
-              AND date(COALESCE(record_date, ex_date, pay_date)) >= ?
-            ORDER BY date(COALESCE(record_date, ex_date, pay_date))
-            """,
-            (ticker_row["ticker"], history_start.isoformat()),
-        ).fetchall()
-        split_rows = [
-            dict(row) for row in conn.execute(
-                """
-                SELECT split_date, ratio, source
-                FROM stock_splits
-                WHERE ticker = ?
-                ORDER BY split_date
-                """,
-                (ticker_row["ticker"],),
-            ).fetchall()
-        ]
-        # 동일통화 중복 병합은 분할보정 후 금액 비교가 필요해 splits를 전달
-        event_rows = dedupe_dividend_event_rows(event_rows, split_rows)
-        is_korean = ticker_row["ticker"].upper().endswith(KOREAN_SUFFIXES)
+        ticker_row, event_rows, split_rows = _load_history_rows(conn, clean_ticker, history_start)
+        symbol = ticker_row["ticker"]
+        symbol_upper = symbol.upper()
+        is_korean = symbol_upper.endswith(KOREAN_SUFFIXES)
         # 배당년도 종료월을 '최근 인상월 직전'으로 도출 → 같은 금액 N분기가 한 묶음.
         # 인상 감지엔 분할조정 금액이 필요하므로 먼저 (기준일, 조정금액) 시계열을 만든다.
-        adjusted_events = []
-        for event in event_rows:
-            event_date = _entitlement_date(event)
-            if event_date is None:
-                continue
-            if _distribution_type_override(ticker_row["ticker"], event) == "capital_gain":
-                continue
-            for component_amount, special_override in _dividend_components(
-                ticker_row["ticker"], event_date, float(event["amount"])
-            ):
-                if special_override is True:
-                    continue
-                amount, _factor = split_adjusted_amount(
-                    component_amount, event_date, event["source"], split_rows, display=True
-                )
-                adjusted_events.append({"date": event_date, "amount": amount})
-        adjusted_events.sort(key=lambda item: item["date"])
-        pay_date_year_ticker = ticker_row["ticker"].upper() in PAY_DATE_YEAR_TICKERS
+        adjusted_events = _regular_adjusted_series(symbol, event_rows, split_rows)
+        pay_date_year_ticker = symbol_upper in PAY_DATE_YEAR_TICKERS
         monthly_distribution = _is_monthly_distribution(adjusted_events)
         company_fiscal_end = (
-            None if ticker_row["ticker"].upper() in FISCAL_END_MONTH_OVERRIDES or monthly_distribution
-            else _japan_fiscal_end_month(conn, ticker_row["ticker"], ticker_row["name"])
+            None if symbol_upper in FISCAL_END_MONTH_OVERRIDES or monthly_distribution
+            else _japan_fiscal_end_month(conn, symbol, ticker_row["name"])
         )
         fiscal_end_month = (
             None
             if is_korean or pay_date_year_ticker or monthly_distribution
-            else company_fiscal_end or _dividend_fiscal_end_month(ticker_row["ticker"], adjusted_events)
+            else company_fiscal_end or _dividend_fiscal_end_month(symbol, adjusted_events)
         )
 
     events = _attributed_history_events(
-        event_rows, ticker_row["ticker"], is_korean, fiscal_end_month, split_rows,
+        event_rows, symbol, is_korean, fiscal_end_month, split_rows,
         calendar_year=monthly_distribution,
-        korean_fund=is_korean and asset_class(ticker_row["ticker"], ticker_row["name"]) == "etf",
+        korean_fund=is_korean and asset_class(symbol, ticker_row["name"]) == "etf",
         fixed_fiscal=company_fiscal_end is not None,
     )
     annual = _aggregate_annual_dividends(events)
 
     # 재라벨(한국·오버라이드 제외) 종목은 역년 기준이므로 active_year=올해.
     # NVDA 등 오버라이드는 회계연도 기준 그대로.
-    is_override = ticker_row["ticker"].upper() in FISCAL_END_MONTH_OVERRIDES or company_fiscal_end is not None
+    is_override = symbol_upper in FISCAL_END_MONTH_OVERRIDES or company_fiscal_end is not None
     active_year = (
         _active_dividend_year(today, fiscal_end_month)
         if is_korean or is_override
@@ -1035,47 +1087,31 @@ def load_dividend_history(ticker: str) -> dict:
     payment_counts = {year: row["payments"] for year, row in annual.items()}
     regular_events = [event for event in events if not event.get("is_special")]
     frequency = 12 if monthly_distribution else _dividend_frequency(
-        regular_events, payment_counts, active_year, ticker_row["ticker"]
+        regular_events, payment_counts, active_year, symbol
     )
     expected_payments_by_year = _yearly_expected_payment_counts(
         payment_counts, active_year, frequency
     )
-    complete_years = (
-        {
-            year for year, total in totals.items()
-            if year < active_year
-            and total > 0
-            and payment_counts.get(year, 0) >= MONTHLY_COMPLETE_YEAR_MIN_PAYMENTS
-        }
-        if monthly_distribution
-        else {
-            year for year, count in payment_counts.items()
-            if year < active_year and count >= expected_payments_by_year.get(year, frequency)
-        }
-    )
+    complete_years = _complete_dividend_years(
+        totals, payment_counts, expected_payments_by_year, active_year, frequency, monthly_distribution)
     # 비역년 회계연도 종목, 그리고 '중간배당 + 결산배당' 구조로 시작월을 명시한 종목(HSBC 4월·ASML 5월
     # 지급)은 완결 배당년도의 마지막 회차가 결산배당이다.
-    if fiscal_end_month or ticker_row["ticker"].upper() in DIVIDEND_ANCHOR_MONTH_OVERRIDES:
+    if fiscal_end_month or symbol_upper in DIVIDEND_ANCHOR_MONTH_OVERRIDES:
         _mark_fiscal_finals(annual, complete_years)
     rolling_monthly_growth = (
         _rolling_monthly_growth(regular_events) if monthly_distribution else None
     )
-    if monthly_distribution:
-        current_estimate = (
-            _monthly_annual_estimate(totals, active_year, rolling_monthly_growth)
-            if active_year - 1 in complete_years
-            else None
-        )
-        if current_estimate is None:
-            current_estimate = _current_year_estimate(regular_events, frequency, active_year)
-    else:
+    current_estimate = None
+    if monthly_distribution and active_year - 1 in complete_years:
+        current_estimate = _monthly_annual_estimate(totals, active_year, rolling_monthly_growth)
+    if current_estimate is None:
         current_estimate = _current_year_estimate(regular_events, frequency, active_year)
 
     return {
-        "ticker": ticker_row["ticker"],
+        "ticker": symbol,
         # 화면 이름은 노출명칭, 위의 ETF·결산월 판정은 원래 이름(name)으로 한다
-        "name": ticker_row["display_name"] or ticker_row["name"] or ticker_row["ticker"],
-        "currency": ticker_row["currency"] or ticker_currency(ticker_row["ticker"]),
+        "name": ticker_row["display_name"] or ticker_row["name"] or symbol,
+        "currency": ticker_row["currency"] or ticker_currency(symbol),
         "start_year": history_start.year,
         "rows": _history_year_rows(
             annual, totals, complete_years, frequency, current_estimate, active_year, is_korean,
