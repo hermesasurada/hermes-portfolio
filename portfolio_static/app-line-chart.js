@@ -1206,27 +1206,8 @@ function bindChartLongPress(target, show, hide, delay = 450) {
   return suppressHover;
 }
 
-function bindChartInteractions(points, payload, geometry) {
-  const svg = document.querySelector("#chartCanvas svg");
-  const hoverLayer = document.getElementById("chartHoverLayer");
-  const hoverGroup = document.getElementById("chartHoverGroup");
-  const hoverLine = document.getElementById("chartHoverLine");
-  const hoverDot = document.getElementById("chartHoverDot");
-  const tooltip = document.getElementById("chartTooltip");
-  const tooltipBox = document.getElementById("chartTooltipBox");
-  const selectionGroup = document.getElementById("chartSelectionGroup");
-  const selectionRect = document.getElementById("chartSelectionRect");
-  const selectionStartLine = document.getElementById("chartSelectionStartLine");
-  const selectionEndLine = document.getElementById("chartSelectionEndLine");
-  const selectionSummary = document.getElementById("chartSelectionSummary");
-  const selectionSummaryBox = document.getElementById("chartSelectionSummaryBox");
-  const selectionSummaryText = document.getElementById("chartSelectionSummaryText");
-  const selectionSummaryChange = document.getElementById("chartSelectionSummaryChange");
-  const selectionSummaryRange = document.getElementById("chartSelectionSummaryRange");
-  let dragStartIndex = null;
-  let isDragging = false;
-  if (!svg || !hoverLayer || !hoverGroup || !hoverLine || !hoverDot || !tooltip) return;
-
+// 종목 차트의 SVG 툴팁(날짜·값 줄)을 쓰고 상자 크기를 맞추는 함수 묶음.
+function chartTooltipWriter(tooltip, tooltipBox, geometry) {
   const tooltipScale = geometry.numSize ? geometry.numSize / 11.5 : 1;   // 좁은 화면은 툴팁 글자가 큰 만큼 자리도 키운다
   // 줄바꿈은 직계 tspan만 담당한다 — 줄 안의 라벨·값 tspan에 x를 다시 박으면 겹친다
   const setTooltipX = value => {
@@ -1291,13 +1272,16 @@ function bindChartInteractions(points, payload, geometry) {
     tooltipBox.setAttribute("width", (bbox.width + 16).toFixed(2));
     tooltipBox.setAttribute("height", (bbox.height + 10).toFixed(2));
   };
+  return { tooltipScale, setTooltipLines, updateTooltipBox };
+}
 
   // 가로선은 커서 높이를 따르고, 오른쪽 축에 그 높이의 가격(RSI 칸이면 RSI 값)을 띄운다
+function chartCrosshairY(payload, geometry) {
   const hoverHLine = document.getElementById("chartHoverHLine");
   const hoverAxis = document.getElementById("chartHoverAxis");
   const hoverAxisBox = document.getElementById("chartHoverAxisBox");
   const hoverAxisText = document.getElementById("chartHoverAxisText");
-  function showCrosshairY(svgY) {
+  return function showCrosshairY(svgY) {
     if (!hoverHLine || !hoverAxis || !geometry.valueForY) return;
     const priceBottom = geometry.pad.top + geometry.plotH;
     let label = null;
@@ -1320,80 +1304,20 @@ function bindChartInteractions(points, payload, geometry) {
     hoverAxisBox.setAttribute("y", (box.y - 2).toFixed(2));
     hoverAxisBox.setAttribute("width", (box.width + 8).toFixed(2));
     hoverAxisBox.setAttribute("height", (box.height + 4).toFixed(2));
-  }
+  };
+}
 
-  function showMarker(marker) {
-    const x = Number(marker.dataset.x);
-    const y = Number(marker.dataset.y);
-    const hoverRsiDot = document.getElementById("chartHoverRsiDot");
-    hoverRsiDot?.classList.add("hidden");
-    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - 70 * tooltipScale;
-    const tooltipLines = String(marker.dataset.tooltip || "").split(/\s*·\s*/).filter(Boolean);
-    hoverGroup.classList.remove("hidden");
-    hoverLine.setAttribute("x1", x.toFixed(2));
-    hoverLine.setAttribute("x2", x.toFixed(2));
-    hoverDot.setAttribute("cx", x.toFixed(2));
-    hoverDot.setAttribute("cy", y.toFixed(2));
-    setTooltipLines(tooltipLines, x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 14, tooltipY);
-    updateTooltipBox();
-    showCrosshairY(y);
-  }
-
-  function showPoint(clientX, clientY) {
-    const rect = svg.getBoundingClientRect();
-    const svgX = (clientX - rect.left) / rect.width * geometry.width;
-    const svgY = clientY == null ? null : (clientY - rect.top) / rect.height * geometry.height;
-    const marker = svgY == null ? null : Array.from(document.querySelectorAll(".trade-marker")).find(item => {
-      const dx = Number(item.dataset.x) - svgX;
-      const dy = Number(item.dataset.y) - svgY;
-      return Math.hypot(dx, dy) <= 13;
-    });
-    if (marker) {
-      showMarker(marker);
-      return;
-    }
-    const xStart = geometry.xStart ?? geometry.pad.left;
-    const xSpan = geometry.xSpan ?? geometry.plotW;
-    if (svgX > xStart + xSpan + 6) {
-      hoverGroup.classList.add("hidden");
-      return; // Leading cloud contains no future execution prices or RSI samples.
-    }
-    const ratio = Math.min(1, Math.max(0, (svgX - xStart) / xSpan));
-    const index = Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1))));
-    const point = points[index];
-    const x = geometry.xFor(index);
-    const y = geometry.yFor(Number(point.close));
-    const rsiValue = Number(point.rsi);
-    const hoverRsiDot = document.getElementById("chartHoverRsiDot");
-    const tooltipLines = chartPointTooltipLines(point, payload, points[index - 1] || null);
-    const tooltipX = x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 12;
-    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - (tooltipLines.length > 3 ? 76 : 60) * tooltipScale;
-    hoverGroup.classList.remove("hidden");
-    hoverLine.setAttribute("x1", x.toFixed(2));
-    hoverLine.setAttribute("x2", x.toFixed(2));
-    hoverDot.setAttribute("cx", x.toFixed(2));
-    hoverDot.setAttribute("cy", y.toFixed(2));
-    if (hoverRsiDot && Number.isFinite(rsiValue) && geometry.rsiYFor) {
-      hoverRsiDot.classList.remove("hidden");
-      hoverRsiDot.setAttribute("cx", x.toFixed(2));
-      hoverRsiDot.setAttribute("cy", geometry.rsiYFor(rsiValue).toFixed(2));
-    } else {
-      hoverRsiDot?.classList.add("hidden");
-    }
-    setTooltipLines(tooltipLines, tooltipX, tooltipY);
-    updateTooltipBox();
-    showCrosshairY(svgY);
-  }
-
-  function pointIndexFromClientX(clientX) {
-    const rect = svg.getBoundingClientRect();
-    const svgX = (clientX - rect.left) / rect.width * geometry.width;
-    const xStart = geometry.xStart ?? geometry.pad.left;
-    const xSpan = geometry.xSpan ?? geometry.plotW;
-    const ratio = Math.min(1, Math.max(0, (svgX - xStart) / xSpan));
-    return Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1))));
-  }
-
+// 구간 끌기: 고른 두 봉 사이를 칠하고 등락 요약 상자를 띄운다. 요소가 하나라도 없으면 아무것도 하지 않는다.
+function chartSelectionPainter(svg, points, payload, geometry) {
+  const selectionGroup = document.getElementById("chartSelectionGroup");
+  const selectionRect = document.getElementById("chartSelectionRect");
+  const selectionStartLine = document.getElementById("chartSelectionStartLine");
+  const selectionEndLine = document.getElementById("chartSelectionEndLine");
+  const selectionSummary = document.getElementById("chartSelectionSummary");
+  const selectionSummaryBox = document.getElementById("chartSelectionSummaryBox");
+  const selectionSummaryText = document.getElementById("chartSelectionSummaryText");
+  const selectionSummaryChange = document.getElementById("chartSelectionSummaryChange");
+  const selectionSummaryRange = document.getElementById("chartSelectionSummaryRange");
   function updateSelection(fromIndex, toIndex) {
     if (
       !selectionGroup
@@ -1486,6 +1410,102 @@ function bindChartInteractions(points, payload, geometry) {
         height: box.height * scale,
       }));
   }
+  return {
+    update: updateSelection,
+    hide() {
+      selectionGroup?.classList.add("hidden");
+      selectionSummary?.classList.add("hidden");
+    },
+  };
+}
+
+function bindChartInteractions(points, payload, geometry) {
+  const svg = document.querySelector("#chartCanvas svg");
+  const hoverLayer = document.getElementById("chartHoverLayer");
+  const hoverGroup = document.getElementById("chartHoverGroup");
+  const hoverLine = document.getElementById("chartHoverLine");
+  const hoverDot = document.getElementById("chartHoverDot");
+  const tooltip = document.getElementById("chartTooltip");
+  const tooltipBox = document.getElementById("chartTooltipBox");
+  let dragStartIndex = null;
+  let isDragging = false;
+  if (!svg || !hoverLayer || !hoverGroup || !hoverLine || !hoverDot || !tooltip) return;
+
+  const { tooltipScale, setTooltipLines, updateTooltipBox } = chartTooltipWriter(tooltip, tooltipBox, geometry);
+  const showCrosshairY = chartCrosshairY(payload, geometry);
+  const selection = chartSelectionPainter(svg, points, payload, geometry);
+
+  function showMarker(marker) {
+    const x = Number(marker.dataset.x);
+    const y = Number(marker.dataset.y);
+    const hoverRsiDot = document.getElementById("chartHoverRsiDot");
+    hoverRsiDot?.classList.add("hidden");
+    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - 70 * tooltipScale;
+    const tooltipLines = String(marker.dataset.tooltip || "").split(/\s*·\s*/).filter(Boolean);
+    hoverGroup.classList.remove("hidden");
+    hoverLine.setAttribute("x1", x.toFixed(2));
+    hoverLine.setAttribute("x2", x.toFixed(2));
+    hoverDot.setAttribute("cx", x.toFixed(2));
+    hoverDot.setAttribute("cy", y.toFixed(2));
+    setTooltipLines(tooltipLines, x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 14, tooltipY);
+    updateTooltipBox();
+    showCrosshairY(y);
+  }
+
+  function showPoint(clientX, clientY) {
+    const rect = svg.getBoundingClientRect();
+    const svgX = (clientX - rect.left) / rect.width * geometry.width;
+    const svgY = clientY == null ? null : (clientY - rect.top) / rect.height * geometry.height;
+    const marker = svgY == null ? null : Array.from(document.querySelectorAll(".trade-marker")).find(item => {
+      const dx = Number(item.dataset.x) - svgX;
+      const dy = Number(item.dataset.y) - svgY;
+      return Math.hypot(dx, dy) <= 13;
+    });
+    if (marker) {
+      showMarker(marker);
+      return;
+    }
+    const xStart = geometry.xStart ?? geometry.pad.left;
+    const xSpan = geometry.xSpan ?? geometry.plotW;
+    if (svgX > xStart + xSpan + 6) {
+      hoverGroup.classList.add("hidden");
+      return; // Leading cloud contains no future execution prices or RSI samples.
+    }
+    const ratio = Math.min(1, Math.max(0, (svgX - xStart) / xSpan));
+    const index = Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1))));
+    const point = points[index];
+    const x = geometry.xFor(index);
+    const y = geometry.yFor(Number(point.close));
+    const rsiValue = Number(point.rsi);
+    const hoverRsiDot = document.getElementById("chartHoverRsiDot");
+    const tooltipLines = chartPointTooltipLines(point, payload, points[index - 1] || null);
+    const tooltipX = x > geometry.width - 190 * tooltipScale ? x - 160 * tooltipScale : x + 12;
+    const tooltipY = y < geometry.pad.top + geometry.plotH / 2 ? y + 38 * tooltipScale : y - (tooltipLines.length > 3 ? 76 : 60) * tooltipScale;
+    hoverGroup.classList.remove("hidden");
+    hoverLine.setAttribute("x1", x.toFixed(2));
+    hoverLine.setAttribute("x2", x.toFixed(2));
+    hoverDot.setAttribute("cx", x.toFixed(2));
+    hoverDot.setAttribute("cy", y.toFixed(2));
+    if (hoverRsiDot && Number.isFinite(rsiValue) && geometry.rsiYFor) {
+      hoverRsiDot.classList.remove("hidden");
+      hoverRsiDot.setAttribute("cx", x.toFixed(2));
+      hoverRsiDot.setAttribute("cy", geometry.rsiYFor(rsiValue).toFixed(2));
+    } else {
+      hoverRsiDot?.classList.add("hidden");
+    }
+    setTooltipLines(tooltipLines, tooltipX, tooltipY);
+    updateTooltipBox();
+    showCrosshairY(svgY);
+  }
+
+  function pointIndexFromClientX(clientX) {
+    const rect = svg.getBoundingClientRect();
+    const svgX = (clientX - rect.left) / rect.width * geometry.width;
+    const xStart = geometry.xStart ?? geometry.pad.left;
+    const xSpan = geometry.xSpan ?? geometry.plotW;
+    const ratio = Math.min(1, Math.max(0, (svgX - xStart) / xSpan));
+    return Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1))));
+  }
 
   const suppressTouchHover = bindChartLongPress(hoverLayer, showPoint,
     () => hoverGroup.classList.add("hidden"));
@@ -1493,8 +1513,7 @@ function bindChartInteractions(points, payload, geometry) {
     if (event.pointerType === "touch" || suppressTouchHover()) return;
     dragStartIndex = pointIndexFromClientX(event.clientX);
     isDragging = true;
-    selectionGroup?.classList.add("hidden");
-    selectionSummary?.classList.add("hidden");
+    selection.hide();
     hoverGroup.classList.add("hidden");
     hoverLayer.setPointerCapture?.(event.pointerId);
     event.preventDefault();
@@ -1502,7 +1521,7 @@ function bindChartInteractions(points, payload, geometry) {
   hoverLayer.addEventListener("pointermove", event => {
     if (event.pointerType === "touch" || suppressTouchHover()) return;
     if (isDragging && dragStartIndex != null) {
-      updateSelection(dragStartIndex, pointIndexFromClientX(event.clientX));
+      selection.update(dragStartIndex, pointIndexFromClientX(event.clientX));
       return;
     }
     showPoint(event.clientX, event.clientY);
@@ -1510,7 +1529,7 @@ function bindChartInteractions(points, payload, geometry) {
   hoverLayer.addEventListener("pointerup", event => {
     if (event.pointerType === "touch" || suppressTouchHover()) return;
     if (isDragging && dragStartIndex != null) {
-      updateSelection(dragStartIndex, pointIndexFromClientX(event.clientX));
+      selection.update(dragStartIndex, pointIndexFromClientX(event.clientX));
     }
     isDragging = false;
     dragStartIndex = null;
@@ -1614,16 +1633,11 @@ function syncChartRailLayout() {
 
 let renderedChartBox = { width: 0, height: 0 };
 
-function renderLineChart(payload) {
-  syncChartBottomControls(true);
-  // 기간이 정해진 뒤 단위를 맞춘다 — 전체 기간이 10년 미만이면 월봉→주봉 등으로 자동 하향.
-  if (!chartComparePayloads.length) normalizeChartRangeForPayloads([payload], false, "all");
-  enforceChartInterval();
-  syncChartIntervalControl();
-  if (chartComparePayloads.length) {
-    renderCompareLineChart(payload);
-    return;
-  }
+// ── 종목 차트 그리기 ──
+// 조각 함수는 지금까지 계산한 값 묶음(ctx)을 받아 새로 구한 값을 돌려주고, renderLineChart가 차례로 합친다.
+// 표시 구간의 봉과 매매 마커(가려 둔 쪽도 축 범위에는 들어간다).
+function priceChartSeries(ctx) {
+  const { payload } = ctx;
   const allPoints = aggregateChartPoints(payload.points || [])
     .filter(point => Number.isFinite(Number(point.close)));
   normalizeChartRangeForPayloads([payload], false, "all");
@@ -1632,27 +1646,12 @@ function renderLineChart(payload) {
   // 주·월 단위도 그린다(2026-12-10 사용자 지시) — 그 주·달 봉에 붙이고 같은 방향은 한 마커로 묶는다.
   const allChartTransactions = transactionsForChart(payload, points, chartInterval);
   const chartTransactions = allChartTransactions.filter(tx => (tx.side === "BUY" ? chartShowBuys : chartShowSells));
-  renderChartIdentity(payload);
-  if (points.length < 2) {
-    syncChartLogToggle(false);
-    document.getElementById("chartMeta").textContent = `${points.length} points`;
-    document.getElementById("chartCanvas").innerHTML = `<div class="chart-empty">차트 데이터 없음</div>${renderChartCompareControls()}`;
-    renderChartRangeControls();
-    bindChartCompareControls(payload);
-    bindLineChartControls(payload);
-    renderChartStats(payload);
-    ensureChartStats(payload.ticker);
-    return;
-  }
-  syncChartLogToggle(true);
+  return { points, allChartTransactions, chartTransactions };
+}
 
-  const values = points.map(point => Number(point.close));
-  const candleScaleValues = chartType === "candle"
-    ? points.flatMap(point => {
-        const candle = chartCandleValues(point);
-        return candle ? [candle.open, candle.high, candle.low, candle.close] : [];
-      })
-    : [];
+// 보조지표 표시 여부와 일목 선행 구간.
+function priceChartOverlayState(ctx) {
+  const { payload, points } = ctx;
   // 환율이면 오버레이를 이 차트에 한해 끈다(저장된 선호는 유지).
   const overlaysApply = chartOverlaysApply(payload);
   const showBollinger = chartShowBollinger && overlaysApply;
@@ -1664,6 +1663,19 @@ function renderLineChart(payload) {
   // 예약하면 주가선이 오른쪽 축에 닿지 못하고 그만큼 빈 공간만 남는다.
   const futureCount = hasProjection && showIchimoku ? projection.length : 0;
   const cloudPoints = [...points, ...projection.slice(0, futureCount)];
+  return { overlaysApply, showBollinger, showIchimoku, projection, hasProjection, futureCount, cloudPoints };
+}
+
+// 세로 축 범위·눈금(선형 또는 로그).
+function priceChartScale(ctx) {
+  const { points, allChartTransactions, hasProjection, projection } = ctx;
+  const values = points.map(point => Number(point.close));
+  const candleScaleValues = chartType === "candle"
+    ? points.flatMap(point => {
+        const candle = chartCandleValues(point);
+        return candle ? [candle.open, candle.high, candle.low, candle.close] : [];
+      })
+    : [];
   // 세로 축은 토글과 무관하게 고정 — 선행 구름 값까지 항상 범위에 넣는다.
   const overlayValues = chartOverlayScaleValues(hasProjection ? [...points, ...projection] : points);
   const markerValues = allChartTransactions.map(tx => tx.price);
@@ -1677,6 +1689,12 @@ function renderLineChart(payload) {
     : denseLowerChartScale(scaleValues, compactChart ? 7 : 9, compactChart ? 8 : 11);
   const min = scale.min;
   const max = scale.max;
+  return { values, useLog, compactChart, scale, min, max };
+}
+
+// 그림 크기·여백과 봉→x, 가격→y 변환. 레일 배치를 맞춘 뒤 잰다.
+function priceChartLayout(ctx) {
+  const { payload, points, futureCount, values, useLog, compactChart, scale, min, max } = ctx;
   syncChartRailLayout();
   const sizingCanvas = document.getElementById("chartCanvas");
   const baseHeight = compactChart ? 900 : 530;
@@ -1736,6 +1754,12 @@ function renderLineChart(payload) {
   const yFor = useLog
     ? (value => dataTop + (logMax - Math.log10(value)) / logSpan * dataH)
     : (value => dataTop + (max - value) / range * dataH);
+  return { width, height, last, overlayMetrics, extremeRadius, tradeMarkerRadius, numSize, numBase, axisText, currentPriceLabel, pad, axisX, plotW, rsiH, plotH, rsiTop, rsiBottom, range, logMax, logSpan, slotCount, xStart, xSpan, xFor, candleBodyWidth, dataTop, dataH, yFor };
+}
+
+// 캔들 몸통·꼬리.
+function priceChartCandleMarkup(ctx) {
+  const { points, xFor, candleBodyWidth, yFor } = ctx;
   const candleMarkup = chartType === "candle" ? points.map((point, index) => {
     const candle = chartCandleValues(point);
     if (!candle) return "";
@@ -1753,6 +1777,12 @@ function renderLineChart(payload) {
       </g>
     `;
   }).join("") : "";
+  return { candleMarkup };
+}
+
+// RSI 칸 축과 커서 높이 → 가격·RSI 역변환.
+function priceChartRsiScale(ctx) {
+  const { points, useLog, max, rsiH, rsiTop, range, logMax, logSpan, dataTop, dataH } = ctx;
   const rsiValues = points
     .map(point => Number(point.rsi))
     .filter(value => Number.isFinite(value));
@@ -1767,22 +1797,18 @@ function renderLineChart(payload) {
     ? (y => 10 ** (logMax - (y - dataTop) / dataH * logSpan))
     : (y => max - (y - dataTop) / dataH * range);
   const rsiValueForY = y => rsiScale.max - (y - rsiTop) / rsiH * rsiSpan;
+  return { rsiScale, rsiYFor, valueForY, rsiValueForY };
+}
+
+// 가격선·볼린저·이평·일목·RSI 선의 경로.
+function priceChartPaths(ctx) {
+  const { points, overlaysApply, showBollinger, showIchimoku, cloudPoints, pad, plotH, xFor, yFor, rsiYFor } = ctx;
   const line = chartLinePath(points.map((point, index) => ({ x: xFor(index), y: yFor(Number(point.close)) })));
   const area = `${line} L${xFor(points.length - 1)},${pad.top + plotH} L${xFor(0)},${pad.top + plotH} Z`;
   const bbUpperPaths = showBollinger ? chartSeriesPaths(points, "bb_upper", xFor, yFor) : [];
   const maSeries = (overlaysApply ? activeChartMovingAverages() : []).map(series => ({
     ...series, paths: chartSeriesPaths(points, series.key, xFor, yFor),
   }));
-  CHART_MOVING_AVERAGES.forEach(series => {
-    const available = points.some(point => chartNumericValue(point, series.key) != null);
-    const toggle = document.getElementById(`chartMa${series.period}Toggle`);
-    // 렌더가 sync보다 뒤라 여기서도 환율 안내를 유지해야 한다(덮어쓰기 주의).
-    if (toggle) {
-      toggle.title = overlaysApply
-        ? `${series.label} · ${series.period} 거래일 단순이동평균${available ? "" : " · 표시 구간의 데이터 부족"}`
-        : "환율 차트에서는 사용하지 않습니다";
-    }
-  });
   const bbMidPaths = showBollinger ? chartSeriesPaths(points, "bb_mid", xFor, yFor) : [];
   const bbLowerPaths = showBollinger ? chartSeriesPaths(points, "bb_lower", xFor, yFor) : [];
   const bbRuns = showBollinger ? points.reduce((runs, point, index) => {
@@ -1814,6 +1840,12 @@ function renderLineChart(payload) {
   );
   const rsiOverboughtAreas = rsiThresholdAreaPaths(points, 70, "above", xFor, rsiYFor);
   const rsiOversoldAreas = rsiThresholdAreaPaths(points, 30, "below", xFor, rsiYFor);
+  return { line, area, bbUpperPaths, maSeries, bbMidPaths, bbLowerPaths, bbFillAreas, ichiTenkanPaths, ichiKijunPaths, ichiSpanAPaths, ichiSpanBPaths, ichiCloudAreas, rsiLine, rsiOverboughtAreas, rsiOversoldAreas };
+}
+
+// RSI 눈금선과 현재값 표시 자리.
+function priceChartRsiGuides(ctx) {
+  const { numSize, rsiScale, rsiYFor, points } = ctx;
   const rsiGuides = rsiScale.ticks.map(value => {
     const boundary = value === rsiScale.min || value === rsiScale.max;
     return {
@@ -1828,6 +1860,12 @@ function renderLineChart(payload) {
   });
   const latestRsi = [...points].reverse().map(point => Number(point.rsi)).find(value => Number.isFinite(value));
   const currentRsiY = Number.isFinite(latestRsi) ? rsiYFor(latestRsi) : null;
+  return { rsiGuides, latestRsi, currentRsiY };
+}
+
+// 가격 눈금과 선 끝 이름표 후보.
+function priceChartEndLabelSetup(ctx) {
+  const { points, showIchimoku, compactChart, scale, last, numSize, pad, plotW, xFor, yFor, maSeries } = ctx;
   const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
   const currentPriceY = yFor(last);
   // 선 끝 이름표: 마지막 봉 오른쪽에 자리가 있을 때만(일목 선행 26봉 자리가 있으면 생긴다).
@@ -1848,6 +1886,12 @@ function renderLineChart(payload) {
     ] : []),
     ...maSeries.map(series => ({ key: series.key, text: String(series.period), color: series.color })),
   ] : [];
+  return { yTicks, currentPriceY, lastPointX, endLabelRoom, lastValueOf, endLabelCandidates };
+}
+
+// 기준선 예상경로와 현재가에 닿는 봉.
+function priceChartKijunProjection(ctx) {
+  const { points, showIchimoku, projection, futureCount, last, xFor, yFor, lastValueOf } = ctx;
   // 기준선 예상경로: 신고가가 안 나오고 가격이 지금에 머문다고 볼 때(서버 ichi_kijun_flat).
   // 기준선이 현재가에 닿는 첫 봉 = 시간 조정(횡보)으로 이격이 메워지는 대략의 시점.
   const kijunNow = lastValueOf("ichi_kijun");
@@ -1873,6 +1917,12 @@ function renderLineChart(payload) {
       } : null,
     };
   }
+  return { kijunProjection };
+}
+
+// 선 끝 이름표 배치와 날짜 격자.
+function priceChartEndLabelsAndGrid(ctx) {
+  const { points, futureCount, compactChart, numSize, numBase, pad, plotH, slotCount, xFor, yFor, lastValueOf, endLabelCandidates } = ctx;
   const lineEndLabels = chartLineEndLabels(
     endLabelCandidates
       .map(item => ({ ...item, value: lastValueOf(item.key) }))
@@ -1884,6 +1934,12 @@ function renderLineChart(payload) {
   // 날짜 라벨은 플롯 폭에 8개 안팎 — 신규 상장으로 봉이 왼쪽 일부만 차지하면 그 비율만큼 줄인다(겹침 방지).
   const usedSlotShare = (points.length + futureCount) / slotCount;
   const labelEvery = Math.max(1, Math.ceil(vGrid.ticks.length / Math.max(1, 8 * usedSlotShare)));
+  return { lineEndLabels, vGrid, labelEvery };
+}
+
+// 매수·매도 마커와 툴팁 문구.
+function priceChartTradeMarkers(ctx) {
+  const { payload, points, chartTransactions, xFor, yFor } = ctx;
   const markers = chartTransactions.map((tx, index) => {
     const pointIndex = tx.pointIndex ?? nearestPointIndex(points, tx.date);
     const x = xFor(pointIndex);
@@ -1909,6 +1965,12 @@ function renderLineChart(payload) {
         : `${dateText} · ${sideText} ${qtyText} · ${priceText} · ${tx.account || tx.member || "-"}`,
     };
   });
+  return { markers };
+}
+
+// 표시 구간 고점·저점 표시.
+function priceChartExtremes(ctx) {
+  const { payload, points, values, compactChart, width, numSize, pad, plotW, plotH, xFor, yFor, lastPointX, lineEndLabels } = ctx;
   const extremes = (chartType === "candle" ? chartCandleExtremes(points) : chartExtremes(values)).map(item => {
     const x = xFor(item.index);
     const y = yFor(item.value);
@@ -1933,7 +1995,12 @@ function renderLineChart(payload) {
       text,
     };
   });
+  return { extremes };
+}
 
+// 'N거래일 뒤' 글자 자리(좁은 화면은 다른 라벨을 피한다).
+function priceChartKijunMeetText(ctx) {
+  const { compactChart, numSize, pad, plotW, plotH, lastPointX, kijunProjection, extremes, lineEndLabels } = ctx;
   // 기준선이 현재가에 닿는 봉의 'N거래일 뒤' — 좁은 화면은 글자가 커서 다른 라벨과 겹치면 위아래 빈 높이로 옮긴다.
   const meet = kijunProjection?.meet;
   let meetTextX = meet?.x;
@@ -1957,8 +2024,12 @@ function renderLineChart(payload) {
       if (next != null) meetTextY = next;
     }
   }
+  return { meetTextX, meetTextY };
+}
 
-  document.getElementById("chartCanvas").innerHTML = `
+function priceChartSvg(ctx) {
+  const { payload, points, futureCount, compactChart, width, height, last, overlayMetrics, extremeRadius, tradeMarkerRadius, numSize, numBase, axisText, currentPriceLabel, pad, axisX, plotW, rsiH, plotH, rsiTop, rsiBottom, xFor, yFor, candleMarkup, line, area, bbUpperPaths, maSeries, bbMidPaths, bbLowerPaths, bbFillAreas, ichiTenkanPaths, ichiKijunPaths, ichiSpanAPaths, ichiSpanBPaths, ichiCloudAreas, rsiLine, rsiOverboughtAreas, rsiOversoldAreas, rsiGuides, latestRsi, currentRsiY, yTicks, currentPriceY, lastPointX, endLabelRoom, kijunProjection, lineEndLabels, vGrid, labelEvery, markers, extremes, meetTextX, meetTextY } = ctx;
+  return `
     <svg class="line-chart single-price-chart ${chartType === "candle" ? "candle-chart" : "price-line-chart"}"${compactChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(payload.name)} ${chartType === "candle" ? "캔들" : "종가"} 및 RSI 차트">
       <defs>
         <pattern id="ichiBullHatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M2.5,0 V5" stroke="var(--up)" stroke-width="1" opacity=".4"/></pattern>
@@ -2075,6 +2146,55 @@ function renderLineChart(payload) {
     </svg>
     ${renderChartCompareControls()}
   `;
+}
+
+// 이평선 토글의 안내 문구 — 렌더가 sync보다 뒤라 여기서도 환율 안내를 유지해야 한다(덮어쓰기 주의).
+function syncChartMaToggleTitles(points, overlaysApply) {
+  CHART_MOVING_AVERAGES.forEach(series => {
+    const available = points.some(point => chartNumericValue(point, series.key) != null);
+    const toggle = document.getElementById(`chartMa${series.period}Toggle`);
+    if (toggle) {
+      toggle.title = overlaysApply
+        ? `${series.label} · ${series.period} 거래일 단순이동평균${available ? "" : " · 표시 구간의 데이터 부족"}`
+        : "환율 차트에서는 사용하지 않습니다";
+    }
+  });
+}
+
+function renderLineChart(payload) {
+  syncChartBottomControls(true);
+  // 기간이 정해진 뒤 단위를 맞춘다 — 전체 기간이 10년 미만이면 월봉→주봉 등으로 자동 하향.
+  if (!chartComparePayloads.length) normalizeChartRangeForPayloads([payload], false, "all");
+  enforceChartInterval();
+  syncChartIntervalControl();
+  if (chartComparePayloads.length) {
+    renderCompareLineChart(payload);
+    return;
+  }
+  const ctx = { payload };
+  Object.assign(ctx, priceChartSeries(ctx));
+  const { points } = ctx;
+  renderChartIdentity(payload);
+  if (points.length < 2) {
+    syncChartLogToggle(false);
+    document.getElementById("chartMeta").textContent = `${points.length} points`;
+    document.getElementById("chartCanvas").innerHTML = `<div class="chart-empty">차트 데이터 없음</div>${renderChartCompareControls()}`;
+    renderChartRangeControls();
+    bindChartCompareControls(payload);
+    bindLineChartControls(payload);
+    renderChartStats(payload);
+    ensureChartStats(payload.ticker);
+    return;
+  }
+  syncChartLogToggle(true);
+  for (const part of [priceChartOverlayState, priceChartScale, priceChartLayout, priceChartCandleMarkup, priceChartRsiScale,
+    priceChartPaths, priceChartRsiGuides, priceChartEndLabelSetup, priceChartKijunProjection, priceChartEndLabelsAndGrid,
+    priceChartTradeMarkers, priceChartExtremes, priceChartKijunMeetText]) {
+    Object.assign(ctx, part(ctx));
+  }
+  syncChartMaToggleTitles(points, ctx.overlaysApply);
+  document.getElementById("chartCanvas").innerHTML = priceChartSvg(ctx);
+  const { width, height, numSize, numBase, pad, plotW, plotH, rsiTop, rsiBottom, xStart, xSpan, xFor, dataTop, yFor, rsiYFor, valueForY, rsiValueForY } = ctx;
   renderChartRangeControls();
   bindChartInteractions(points, payload, { width, height, pad, plotW, plotH, xStart, xSpan, xFor, yFor, rsiYFor,
     dataTop, rsiTop, rsiBottom, valueForY, rsiValueForY, numSize, numBase });

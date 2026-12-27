@@ -143,37 +143,18 @@ function cashFlowsTableMarkup(matrix) {
   </table>`;
 }
 
-function initCashFlowsModal() {
-  const modal = document.getElementById("cashFlowsModal");
-  const status = document.getElementById("cashFlowsStatus");
-  const wrap = document.getElementById("cashFlowsTableWrap");
-  const switches = document.getElementById("cashFlowsAccounts");
-  const yearLabel = document.getElementById("cashFlowsYear");
-  const prevYear = document.getElementById("cashFlowsPrevYear");
-  const nextYear = document.getElementById("cashFlowsNextYear");
-  const currentYear = Number(new Intl.DateTimeFormat("en", { timeZone: "Asia/Seoul", year: "numeric" }).format(new Date()));
-  let selectedYear = currentYear;
-  let minYear = currentYear;
-  let maxYear = currentYear;
-  let fullMatrix = null;
-  let selectedIds = null; // null = all, Set = explicit selection (including none)
-  let requestId = 0;
+// 입출금 입력 창 — 추가 단추로 열기, 입금·출금 토글, 저장. 저장되면 onSaved(보낸 값)를 부른다.
+// currentMatrix·currentSelection은 팝업이 지금 들고 있는 표와 계좌 선택(null = 전체)을 돌려준다.
+function bindCashFlowEntryForm(currentMatrix, currentSelection, onSaved) {
   const entryModal = document.getElementById("cashFlowEntryModal");
   const entryForm = document.getElementById("cashFlowEntryForm");
   const entryStatus = document.getElementById("cashFlowEntryStatus");
   const entryFields = document.getElementById("cashFlowEntryFields");
   const entrySave = document.getElementById("cashFlowEntrySave");
   let saving = false;
-  // 보기: 목록(기본) ↔ 표. 이 브라우저에 기억한다.
-  const viewButton = document.getElementById("cashFlowsView");
-  const savedView = typeof storageGet === "function" ? storageGet("portfolio.cashFlows.view") : null;
-  let view = savedView === "table" ? "table" : "list";
-  viewButton?.addEventListener("click", () => {
-    view = view === "list" ? "table" : "list";
-    if (typeof storageSet === "function") storageSet("portfolio.cashFlows.view", view);
-    renderMatrix();
-  });
   document.getElementById("cashFlowsAdd").addEventListener("click", () => {
+    const fullMatrix = currentMatrix();
+    const selectedIds = currentSelection();
     if (!fullMatrix) return;
     entryForm.reset();
     setCashFlowSide("deposit");   // hidden input은 reset으로 돌아가지 않는다
@@ -227,6 +208,35 @@ function initCashFlowsModal() {
     saving = false;
     entryFields.disabled = entrySave.disabled = false;
     entryModal.close();
+    await onSaved(payload);
+  });
+}
+
+function initCashFlowsModal() {
+  const modal = document.getElementById("cashFlowsModal");
+  const status = document.getElementById("cashFlowsStatus");
+  const wrap = document.getElementById("cashFlowsTableWrap");
+  const switches = document.getElementById("cashFlowsAccounts");
+  const yearLabel = document.getElementById("cashFlowsYear");
+  const prevYear = document.getElementById("cashFlowsPrevYear");
+  const nextYear = document.getElementById("cashFlowsNextYear");
+  const currentYear = Number(new Intl.DateTimeFormat("en", { timeZone: "Asia/Seoul", year: "numeric" }).format(new Date()));
+  let selectedYear = currentYear;
+  let minYear = currentYear;
+  let maxYear = currentYear;
+  let fullMatrix = null;
+  let selectedIds = null; // null = all, Set = explicit selection (including none)
+  let requestId = 0;
+  // 보기: 목록(기본) ↔ 표. 이 브라우저에 기억한다.
+  const viewButton = document.getElementById("cashFlowsView");
+  const savedView = typeof storageGet === "function" ? storageGet("portfolio.cashFlows.view") : null;
+  let view = savedView === "table" ? "table" : "list";
+  viewButton?.addEventListener("click", () => {
+    view = view === "list" ? "table" : "list";
+    if (typeof storageSet === "function") storageSet("portfolio.cashFlows.view", view);
+    renderMatrix();
+  });
+  bindCashFlowEntryForm(() => fullMatrix, () => selectedIds, async payload => {
     selectedYear = Number(payload.flow_date.slice(0, 4));
     if (selectedIds !== null) selectedIds.add(String(payload.account_id));
     await loadMatrix();

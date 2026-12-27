@@ -338,25 +338,7 @@ function renderPerformanceLegend(series = []) {
 
 function bindPerformanceHover(series, geometry) {
   // 비교 차트와 동일한 HTML 오버레이 툴팁 사용(색상 이름 + %). 단, 로고·주가는 제외.
-  const svg = document.querySelector("#chartCanvas svg");
-  const canvas = document.getElementById("chartCanvas");
-  const hoverLayer = document.getElementById("chartHoverLayer");
-  const hoverGroup = document.getElementById("chartHoverGroup");
-  const hoverLine = document.getElementById("chartHoverLine");
-  const tooltip = document.getElementById("compareTooltip");
-  if (!svg || !canvas || !hoverLayer || !hoverGroup || !hoverLine || !tooltip) return;
-
-  const showPoint = clientX => {
-    const rect = svg.getBoundingClientRect();
-    const svgX = (clientX - rect.left) / rect.width * geometry.width;
-    const ratio = Math.min(1, Math.max(0, (svgX - geometry.pad.left) / geometry.plotW));
-    const targetTime = geometry.minTime + ratio * (geometry.maxTime - geometry.minTime);
-    const x = geometry.xForTime(targetTime);
-    const mainPoint = nearestChartPoint(series[0]?.points || [], targetTime);
-    const dateText = mainPoint?.date || new Date(targetTime).toISOString().slice(0, 10);
-    hoverGroup.classList.remove("hidden");
-    hoverLine.setAttribute("x1", x.toFixed(2));
-    hoverLine.setAttribute("x2", x.toFixed(2));
+  const moveDots = (targetTime, x) => {
     series.forEach(item => {
       const dot = document.getElementById(`perfDot-${item.key}`);
       if (!dot) return;
@@ -369,15 +351,9 @@ function bindPerformanceHover(series, geometry) {
         dot.style.display = "none";
       }
     });
-    tooltip.innerHTML = performanceTooltipHtml(series, targetTime, dateText);
-    tooltip.classList.remove("hidden");
-    placeChartHoverTooltip(tooltip, canvas, rect, geometry, x);
   };
-
-  bindHoverPointerEvents(hoverLayer, showPoint, () => {
-    hoverGroup.classList.add("hidden");
-    tooltip.classList.add("hidden");
-  });
+  bindSeriesHover(series, geometry, moveDots,
+    (targetTime, dateText) => performanceTooltipHtml(series, targetTime, dateText));
 }
 
 // 성과 호버 툴팁(2026-12-01 사용자 지시): 평가액은 날짜 아래 별도 줄로 올리고, 아래 수익률 표는 이름·% 두 칸을
@@ -401,6 +377,117 @@ function performanceTooltipHtml(series, targetTime, dateText) {
   return `<div class="ct-date">${esc(chartFullDateLabel(dateText))}</div>`
     + (amounts.length ? `<div class="perf-tt-amounts">${amounts.join("")}</div>` : "")
     + `<div class="perf-tt-grid">${rows.join("")}</div>`;
+}
+
+// 성과 차트의 시각 범위와 수익률 축.
+function performanceChartScale(ctx) {
+  const { series } = ctx;
+  const allPoints = series.flatMap(item => item.points);
+  const minTime = Math.min(...allPoints.map(point => point.time));
+  const maxTime = Math.max(...allPoints.map(point => point.time));
+  const values = allPoints.map(point => point.close);
+  const scale = tightChartScale(values);
+  const min = scale.min;
+  const max = scale.max;
+  const isMobileChart = Boolean(window.matchMedia?.("(max-width: 980px)")?.matches);
+  const tickLabel = value => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.round(Math.abs(value))}%`;
+  return { minTime, maxTime, scale, min, max, isMobileChart, tickLabel };
+}
+
+// 그림 크기·여백과 시각→x, 수익률→y 변환. 범례·요약 띠를 채운 뒤에 잰다(남은 화면 높이를 쓴다).
+function performanceChartLayout(ctx) {
+  const { series, minTime, maxTime, scale, min, max, isMobileChart, tickLabel } = ctx;
+  // 넓은 화면에서 그림을 늘리지 않고 넓게 그린다(개별종목 차트와 같은 배율 상한, 2026-11-15).
+  // 화면 높이에도 맞춘다(2026-11-20 개편 — 개별종목 차트와 같은 규칙): PC는 기본 높이의 0.75~1.6배.
+  // 화면 아래까지 채우지 않고 100px을 남긴다(2026-11-20 사용자 지시 — 차트 영역만 줄인다).
+  const canvasEl = document.getElementById("chartCanvas");
+  const PERF_CHART_RESERVE = 100;
+  const width = chartViewBoxWidth(canvasEl, isMobileChart, isMobileChart ? 0 : 432, PERF_CHART_RESERVE);
+  const height = isMobileChart ? 864 : chartViewBoxHeight(canvasEl, width, 432, false, PERF_CHART_RESERVE);
+  // 선 끝 라벨은 '이름 수익률'(2026-11-20 사용자 지시)을 두 열로 맞춘다(2026-11-21): 이름은 왼쪽 정렬, 수익률은 오른쪽 정렬.
+  // 가장 긴 이름·수익률 폭만큼 오른쪽 여백을 연다. 금액은 호버 툴팁.
+  const endFont = 10.5;   // CSS .perf-end-label과 같은 값
+  const numSize = isMobileChart ? compactChartNumSize(canvasEl) : 0;   // 좁은 화면 축 숫자 크기
+  const textWidth = (text, latin = 0.56) => [...String(text)].reduce((sum, ch) => sum + (/[\u3131-\uD79D]/.test(ch) ? 1 : latin) * endFont, 0);
+  const endName = item => (item.fixed ? "고정환율" : item.name);
+  const endNameWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(endName(item)))));
+  const endValueWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(pctChartLabel1(performanceDisplayReturn(item.points)), 0.62))));
+  const endGap = Math.round(endFont * 0.6);
+  // 모바일은 끝 라벨을 두지 않고 차트로 채운다(2026-11-21 사용자 지시) — 수익률은 위 요약 띠와 호버 툴팁에서 본다.
+  const pad = isMobileChart
+    ? { top: 22, right: 16, bottom: Math.ceil(numSize + 12), left: Math.ceil(Math.max(...scale.ticks.map(value => chartNumTextWidth(tickLabel(value), numSize))) + 22) }
+    : { top: 22, right: Math.min(240, Math.max(74, 7 + endNameWidth + endGap + endValueWidth + 6)), bottom: 22, left: 56 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const range = max - min || 1;
+  const xForTime = time => pad.left + (maxTime === minTime ? 0 : (time - minTime) / (maxTime - minTime) * plotW);
+  const yFor = value => pad.top + (max - value) / range * plotH;
+  const clampY = value => Math.max(pad.top + 4, Math.min(pad.top + plotH - 2, value));
+  const pathFor = points => chartLinePath(points.map(point => ({ x: xForTime(point.time), y: yFor(point.close) })));
+  return { width, height, endFont, numSize, endName, endNameWidth, endValueWidth, endGap, pad, plotW, plotH, xForTime, yFor, clampY, pathFor };
+}
+
+// 눈금·날짜 격자·선 끝 '이름 수익률' 라벨.
+function performanceChartLabels(ctx) {
+  const { series, minTime, maxTime, scale, isMobileChart, endName, yFor } = ctx;
+  const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
+  const vGrid = perfVerticalGrid(minTime, maxTime, chartRange);
+  const labelEvery = Math.max(1, Math.ceil(vGrid.lines.length / 8));
+  // (#3) per-line total performance shown at each line's right end, de-collided vertically
+  const endLabels = isMobileChart ? [] : declutterChartLabels(series
+    .map(item => {
+      const lastPoint = item.points[item.points.length - 1];
+      const last = lastPoint.close;
+      return {
+        key: item.key,
+        base: item.base,
+        fixed: Boolean(item.fixed),
+        color: item.color,
+        name: endName(item),
+        close: last,
+        shown: performanceDisplayReturn(item.points),   // 라벨 글자 — 연평균 모드면 연환산(자리는 선 끝 높이 그대로)
+        value: "",
+        y: yFor(last),
+      };
+    })
+    , 14);
+  return { yTicks, vGrid, labelEvery, endLabels };
+}
+
+function performanceChartSvg(ctx) {
+  const { series, isMobileChart, tickLabel, width, height, endFont, numSize, endNameWidth, endValueWidth, endGap, pad, plotW, plotH, xForTime, yFor, clampY, pathFor, yTicks, vGrid, labelEvery, endLabels } = ctx;
+  return `
+    <svg class="line-chart perf-chart"${isMobileChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="계좌 기간 성과 차트">
+      <rect class="chart-bg" x="0" y="0" width="${width}" height="${height}"></rect>
+      <rect class="chart-plot-border" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
+      ${yTicks.map(tick => `
+        <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
+        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + (isMobileChart ? numSize * .35 : 4)).toFixed(2)}">${esc(tickLabel(tick.value))}</text>
+      `).join("")}
+      ${vGrid.lines.map(time => `
+        <line class="chart-grid perf-vgrid" x1="${xForTime(time).toFixed(2)}" x2="${xForTime(time).toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
+      `).join("")}
+      <line class="perf-zero-line" x1="${pad.left}" x2="${pad.left + plotW}" y1="${yFor(0).toFixed(2)}" y2="${yFor(0).toFixed(2)}"></line>
+      ${chartXLabelsMarkup(vGrid.lines.filter((time, index) => index % labelEvery === 0)
+        .map(time => ({ x: xForTime(time), text: perfGridLabel(time, vGrid.unit) })),
+        { left: pad.left, right: pad.left + plotW, y: height - 6, numSize })}
+      ${series.map(item => `
+        <path class="perf-line ${item.primary ? "primary" : item.fixed ? "fixed" : "index"}" data-perf-series="${esc(item.key)}"${item.base ? ` data-perf-base="${esc(item.base)}"` : ""} d="${pathFor(item.points)}" style="stroke:${item.color}"></path>
+      `).join("")}
+      ${endLabels.map(label => {
+        const attrs = `data-perf-series="${esc(label.key)}"${label.base ? ` data-perf-base="${esc(label.base)}"` : ""} y="${(clampY(label.y) + endFont * 0.33).toFixed(2)}" style="fill:${label.color}"`;
+        const nameX = pad.left + plotW + 7;
+        return `<text class="perf-end-label perf-end-name${label.fixed ? " fixed" : ""}" ${attrs} x="${nameX.toFixed(2)}">${esc(label.name)}</text>`
+          + `<text class="perf-end-label perf-end-value${label.fixed ? " fixed" : ""}" ${attrs} x="${(nameX + endNameWidth + endGap + endValueWidth).toFixed(2)}" text-anchor="end">${esc(pctChartLabel1(label.shown))}</text>`;
+      }).join("")}
+      <rect id="chartHoverLayer" class="chart-hover-layer" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
+      <g id="chartHoverGroup" class="chart-hover hidden">
+        <line id="chartHoverLine" class="chart-hover-line" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}"></line>
+        ${series.map(item => `<circle id="perfDot-${item.key}" class="perf-hover-dot" r="3.6" cx="0" cy="0" style="stroke:${item.color}"></circle>`).join("")}
+      </g>
+    </svg>
+    <div id="compareTooltip" class="compare-tooltip hidden" aria-hidden="true"></div>
+  `;
 }
 
 function renderPerformanceChart(payload) {
@@ -433,103 +520,19 @@ function renderPerformanceChart(payload) {
     return;
   }
 
-  const allPoints = series.flatMap(item => item.points);
-  const minTime = Math.min(...allPoints.map(point => point.time));
-  const maxTime = Math.max(...allPoints.map(point => point.time));
-  const values = allPoints.map(point => point.close);
-  const scale = tightChartScale(values);
-  const min = scale.min;
-  const max = scale.max;
-  const isMobileChart = Boolean(window.matchMedia?.("(max-width: 980px)")?.matches);
-  const tickLabel = value => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.round(Math.abs(value))}%`;
+  const ctx = { payload, series };
+  Object.assign(ctx, performanceChartScale(ctx));
   syncChartRailLayout();   // 성과 화면은 레일을 쓰지 않는다(개별종목에서 넘어왔으면 풀린다)
   // 범례·요약 띠를 먼저 채운다 — 차트 높이를 '남은 화면'으로 재므로 그 위 높이가 정해져 있어야 한다.
   performanceRenderedSeries = series;
   syncPerformanceLegendHost(renderPerformanceLegend(series));
   syncPerformanceReturnSummary();
-  // 넓은 화면에서 그림을 늘리지 않고 넓게 그린다(개별종목 차트와 같은 배율 상한, 2026-11-15).
-  // 화면 높이에도 맞춘다(2026-11-20 개편 — 개별종목 차트와 같은 규칙): PC는 기본 높이의 0.75~1.6배.
-  // 화면 아래까지 채우지 않고 100px을 남긴다(2026-11-20 사용자 지시 — 차트 영역만 줄인다).
-  const canvasEl = document.getElementById("chartCanvas");
-  const PERF_CHART_RESERVE = 100;
-  const width = chartViewBoxWidth(canvasEl, isMobileChart, isMobileChart ? 0 : 432, PERF_CHART_RESERVE);
-  const height = isMobileChart ? 864 : chartViewBoxHeight(canvasEl, width, 432, false, PERF_CHART_RESERVE);
-  // 선 끝 라벨은 '이름 수익률'(2026-11-20 사용자 지시)을 두 열로 맞춘다(2026-11-21): 이름은 왼쪽 정렬, 수익률은 오른쪽 정렬.
-  // 가장 긴 이름·수익률 폭만큼 오른쪽 여백을 연다. 금액은 호버 툴팁.
-  const endFont = 10.5;   // CSS .perf-end-label과 같은 값
-  const numSize = isMobileChart ? compactChartNumSize(canvasEl) : 0;   // 좁은 화면 축 숫자 크기
-  const textWidth = (text, latin = 0.56) => [...String(text)].reduce((sum, ch) => sum + (/[\u3131-\uD79D]/.test(ch) ? 1 : latin) * endFont, 0);
-  const endName = item => (item.fixed ? "고정환율" : item.name);
-  const endNameWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(endName(item)))));
-  const endValueWidth = Math.ceil(Math.max(0, ...series.map(item => textWidth(pctChartLabel1(performanceDisplayReturn(item.points)), 0.62))));
-  const endGap = Math.round(endFont * 0.6);
-  // 모바일은 끝 라벨을 두지 않고 차트로 채운다(2026-11-21 사용자 지시) — 수익률은 위 요약 띠와 호버 툴팁에서 본다.
-  const pad = isMobileChart
-    ? { top: 22, right: 16, bottom: Math.ceil(numSize + 12), left: Math.ceil(Math.max(...scale.ticks.map(value => chartNumTextWidth(tickLabel(value), numSize))) + 22) }
-    : { top: 22, right: Math.min(240, Math.max(74, 7 + endNameWidth + endGap + endValueWidth + 6)), bottom: 22, left: 56 };
-  const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
-  const range = max - min || 1;
-  const xForTime = time => pad.left + (maxTime === minTime ? 0 : (time - minTime) / (maxTime - minTime) * plotW);
-  const yFor = value => pad.top + (max - value) / range * plotH;
-  const clampY = value => Math.max(pad.top + 4, Math.min(pad.top + plotH - 2, value));
-  const pathFor = points => chartLinePath(points.map(point => ({ x: xForTime(point.time), y: yFor(point.close) })));
+  Object.assign(ctx, performanceChartLayout(ctx));
   const portfolio = series[0];
-  const lastPoint = portfolio.points[portfolio.points.length - 1];
   document.getElementById("chartMeta").textContent = "";
-  const yTicks = scale.ticks.map(value => ({ value, y: yFor(value) }));
-  const vGrid = perfVerticalGrid(minTime, maxTime, chartRange);
-  const labelEvery = Math.max(1, Math.ceil(vGrid.lines.length / 8));
-  // (#3) per-line total performance shown at each line's right end, de-collided vertically
-  const endLabels = isMobileChart ? [] : declutterChartLabels(series
-    .map(item => {
-      const lastPoint = item.points[item.points.length - 1];
-      const last = lastPoint.close;
-      return {
-        key: item.key,
-        base: item.base,
-        fixed: Boolean(item.fixed),
-        color: item.color,
-        name: endName(item),
-        close: last,
-        shown: performanceDisplayReturn(item.points),   // 라벨 글자 — 연평균 모드면 연환산(자리는 선 끝 높이 그대로)
-        value: "",
-        y: yFor(last),
-      };
-    })
-    , 14);
-  document.getElementById("chartCanvas").innerHTML = `
-    <svg class="line-chart perf-chart"${isMobileChart ? ` style="--chart-num-size:${numSize}px"` : ""} viewBox="0 0 ${width} ${height}" role="img" aria-label="계좌 기간 성과 차트">
-      <rect class="chart-bg" x="0" y="0" width="${width}" height="${height}"></rect>
-      <rect class="chart-plot-border" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
-      ${yTicks.map(tick => `
-        <line class="chart-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${tick.y.toFixed(2)}" y2="${tick.y.toFixed(2)}"></line>
-        <text class="chart-y-label" x="${pad.left - 8}" y="${(tick.y + (isMobileChart ? numSize * .35 : 4)).toFixed(2)}">${esc(tickLabel(tick.value))}</text>
-      `).join("")}
-      ${vGrid.lines.map(time => `
-        <line class="chart-grid perf-vgrid" x1="${xForTime(time).toFixed(2)}" x2="${xForTime(time).toFixed(2)}" y1="${pad.top}" y2="${(pad.top + plotH).toFixed(2)}"></line>
-      `).join("")}
-      <line class="perf-zero-line" x1="${pad.left}" x2="${pad.left + plotW}" y1="${yFor(0).toFixed(2)}" y2="${yFor(0).toFixed(2)}"></line>
-      ${chartXLabelsMarkup(vGrid.lines.filter((time, index) => index % labelEvery === 0)
-        .map(time => ({ x: xForTime(time), text: perfGridLabel(time, vGrid.unit) })),
-        { left: pad.left, right: pad.left + plotW, y: height - 6, numSize })}
-      ${series.map(item => `
-        <path class="perf-line ${item.primary ? "primary" : item.fixed ? "fixed" : "index"}" data-perf-series="${esc(item.key)}"${item.base ? ` data-perf-base="${esc(item.base)}"` : ""} d="${pathFor(item.points)}" style="stroke:${item.color}"></path>
-      `).join("")}
-      ${endLabels.map(label => {
-        const attrs = `data-perf-series="${esc(label.key)}"${label.base ? ` data-perf-base="${esc(label.base)}"` : ""} y="${(clampY(label.y) + endFont * 0.33).toFixed(2)}" style="fill:${label.color}"`;
-        const nameX = pad.left + plotW + 7;
-        return `<text class="perf-end-label perf-end-name${label.fixed ? " fixed" : ""}" ${attrs} x="${nameX.toFixed(2)}">${esc(label.name)}</text>`
-          + `<text class="perf-end-label perf-end-value${label.fixed ? " fixed" : ""}" ${attrs} x="${(nameX + endNameWidth + endGap + endValueWidth).toFixed(2)}" text-anchor="end">${esc(pctChartLabel1(label.shown))}</text>`;
-      }).join("")}
-      <rect id="chartHoverLayer" class="chart-hover-layer" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"></rect>
-      <g id="chartHoverGroup" class="chart-hover hidden">
-        <line id="chartHoverLine" class="chart-hover-line" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}"></line>
-        ${series.map(item => `<circle id="perfDot-${item.key}" class="perf-hover-dot" r="3.6" cx="0" cy="0" style="stroke:${item.color}"></circle>`).join("")}
-      </g>
-    </svg>
-    <div id="compareTooltip" class="compare-tooltip hidden" aria-hidden="true"></div>
-  `;
+  Object.assign(ctx, performanceChartLabels(ctx));
+  document.getElementById("chartCanvas").innerHTML = performanceChartSvg(ctx);
+  const { minTime, maxTime, width, height, pad, plotW, plotH, xForTime, yFor } = ctx;
   syncPerformanceReturnSummary();
   syncPerformanceReturnModeControl(portfolio.points);
   if (typeof syncChartIntervalControl === "function") syncChartIntervalControl();   // 기간에 따라 일/주 표시가 바뀐다

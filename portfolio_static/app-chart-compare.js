@@ -191,24 +191,7 @@ async function addChartCompareTicker(value) {
 }
 
 function bindCompareHover(series, geometry) {
-  const svg = document.querySelector("#chartCanvas svg");
-  const canvas = document.getElementById("chartCanvas");
-  const hoverLayer = document.getElementById("chartHoverLayer");
-  const hoverGroup = document.getElementById("chartHoverGroup");
-  const hoverLine = document.getElementById("chartHoverLine");
-  const tooltip = document.getElementById("compareTooltip");
-  if (!svg || !canvas || !hoverLayer || !hoverGroup || !hoverLine || !tooltip) return;
-  const showPoint = clientX => {
-    const rect = svg.getBoundingClientRect();
-    const svgX = (clientX - rect.left) / rect.width * geometry.width;
-    const ratio = Math.min(1, Math.max(0, (svgX - geometry.pad.left) / geometry.plotW));
-    const targetTime = geometry.minTime + ratio * (geometry.maxTime - geometry.minTime);
-    const x = geometry.xForTime(targetTime);
-    const mainPoint = nearestChartPoint(series[0]?.points || [], targetTime);
-    const dateText = mainPoint?.date || new Date(targetTime).toISOString().slice(0, 10);
-    hoverGroup.classList.remove("hidden");
-    hoverLine.setAttribute("x1", x.toFixed(2));
-    hoverLine.setAttribute("x2", x.toFixed(2));
+  const moveDots = (targetTime, x) => {
     series.forEach(item => {
       const dot = document.getElementById(`compareDot-${item.key}`);
       const rsiDot = document.getElementById(`compareRsiDot-${item.key}`);
@@ -225,7 +208,9 @@ function bindCompareHover(series, geometry) {
         rsiDot.style.display = "none";
       }
     });
-    // HTML 툴팁: 로고 + 기업명(선 색) + 등락% + 주가
+  };
+  // HTML 툴팁: 로고 + 기업명(선 색) + 등락% + 주가
+  const tooltipHtml = (targetTime, dateText) => {
     const rows = series.map(item => {
       const point = nearestChartPoint(item.points, targetTime);
       if (!point) return "";
@@ -242,31 +227,14 @@ function bindCompareHover(series, geometry) {
         <span class="ct-rsi">${Number.isFinite(point.rsi) ? `RSI ${point.rsi.toFixed(1)}` : "RSI -"}</span>
       </div>`;
     }).join("");
-    tooltip.innerHTML = `<div class="ct-date">${esc(chartFullDateLabel(dateText))}</div>${rows}`;
-    tooltip.classList.remove("hidden");
-    placeChartHoverTooltip(tooltip, canvas, rect, geometry, x);
+    return `<div class="ct-date">${esc(chartFullDateLabel(dateText))}</div>${rows}`;
   };
-  bindHoverPointerEvents(hoverLayer, showPoint, () => {
-    hoverGroup.classList.add("hidden");
-    tooltip.classList.add("hidden");
-  });
+  bindSeriesHover(series, geometry, moveDots, tooltipHtml);
 }
 
-function renderCompareLineChart(payload) {
-  // 선택된 기간이 공통 가용기간을 초과하면 '최대'로 자동 보정 (해당 버튼은 비활성)
-  normalizeChartRangeForPayloads([payload, ...chartComparePayloads], true, "cmax");
-  const series = chartCompareSeries(payload);
-  renderChartIdentity(payload);
-  clearChartExternalLinks();   // 비교 모드에선 단일 종목 바로가기 숨김
-  syncChartLogToggle(true);   // 비교 차트도 로그 지원 (비율 기준)
-  renderCompareChartStats(payload);
-  if (series.length < 2 || !series[0]?.points.length) {
-    document.getElementById("chartCanvas").innerHTML = `<div class="chart-empty">비교 차트 데이터 없음</div>${renderChartCompareControls()}`;
-    renderChartRangeControls();
-    bindChartCompareControls(payload);
-    bindLineChartControls(payload);
-    return;
-  }
+// 비교 차트의 축 범위·그림 크기·여백과 시각→x, 등락%→y 변환. 레일 배치를 맞춘 뒤 잰다.
+function compareChartLayout(ctx) {
+  const { series } = ctx;
   const allPoints = series.flatMap(item => item.points);
   const minTime = Math.min(...allPoints.map(point => point.time));
   const maxTime = Math.max(...allPoints.map(point => point.time));
@@ -315,10 +283,12 @@ function renderCompareLineChart(payload) {
       .filter(point => Number.isFinite(point.rsi))
       .map(point => ({ x: xForTime(point.time), y: rsiYFor(point.rsi) }))
   );
-  const main = series[0];
-  const first = main.points[0];
-  const last = main.points[main.points.length - 1];
-  document.getElementById("chartMeta").textContent = "";
+  return { minTime, maxTime, scale, compactChart, width, height, numSize, numBase, tickPct, pad, plotW, rsiH, plotH, rsiTop, rsiBottom, xForTime, yFor, rsiYFor, clampY, pathFor, rsiPathFor };
+}
+
+// 눈금·날짜 격자·선 끝 라벨·범례.
+function compareChartLabels(ctx) {
+  const { series, minTime, maxTime, scale, compactChart, numSize, tickPct, rsiTop, rsiBottom, yFor, rsiYFor } = ctx;
   const yTicks = scale.ticks.map(tick => {
     const pct = tickPct(tick);
     return { value: pct, y: yFor(pct) };
@@ -340,7 +310,12 @@ function renderCompareLineChart(payload) {
   const clampRsiY = value => Math.max(rsiTop + 7, Math.min(rsiBottom - 4, value));
   const rsiGuides = [30, 50, 70].map(value => ({ value, y: rsiYFor(value) }));
   const legend = series.map(item => `<span class="perf-legend-item ${item.primary ? "" : "removable"}" style="color:${item.color}"><i style="background:${item.color}"></i><span class="pl-name" title="${esc(item.ticker)}">${esc(item.name || item.ticker)}</span>${item.primary ? "" : `<button class="legend-remove" type="button" data-compare-remove="${esc(item.ticker)}" aria-label="${esc(item.name || item.ticker)} 비교 삭제" title="비교 삭제">&times;</button>`}</span>`).join("");
-  document.getElementById("chartCanvas").innerHTML = `
+  return { yTicks, vGrid, labelEvery, endLabels, rsiEndLabels, clampRsiY, rsiGuides, legend };
+}
+
+function compareChartSvg(ctx) {
+  const { payload, series, compactChart, width, height, numSize, numBase, pad, plotW, rsiH, plotH, rsiTop, rsiBottom, xForTime, yFor, clampY, pathFor, rsiPathFor, yTicks, vGrid, labelEvery, endLabels, rsiEndLabels, clampRsiY, rsiGuides, legend } = ctx;
+  return `
     <div class="perf-chart-top">
       <div class="perf-legend">${legend}</div>
     </div>
@@ -386,6 +361,29 @@ function renderCompareLineChart(payload) {
     <div id="compareTooltip" class="compare-tooltip hidden" aria-hidden="true"></div>
     ${renderChartCompareControls()}
   `;
+}
+
+function renderCompareLineChart(payload) {
+  // 선택된 기간이 공통 가용기간을 초과하면 '최대'로 자동 보정 (해당 버튼은 비활성)
+  normalizeChartRangeForPayloads([payload, ...chartComparePayloads], true, "cmax");
+  const series = chartCompareSeries(payload);
+  renderChartIdentity(payload);
+  clearChartExternalLinks();   // 비교 모드에선 단일 종목 바로가기 숨김
+  syncChartLogToggle(true);   // 비교 차트도 로그 지원 (비율 기준)
+  renderCompareChartStats(payload);
+  if (series.length < 2 || !series[0]?.points.length) {
+    document.getElementById("chartCanvas").innerHTML = `<div class="chart-empty">비교 차트 데이터 없음</div>${renderChartCompareControls()}`;
+    renderChartRangeControls();
+    bindChartCompareControls(payload);
+    bindLineChartControls(payload);
+    return;
+  }
+  const ctx = { payload, series };
+  Object.assign(ctx, compareChartLayout(ctx));
+  document.getElementById("chartMeta").textContent = "";
+  Object.assign(ctx, compareChartLabels(ctx));
+  document.getElementById("chartCanvas").innerHTML = compareChartSvg(ctx);
+  const { minTime, maxTime, width, height, pad, plotW, plotH, xForTime, yFor, rsiYFor } = ctx;
   renderChartRangeControls();
   bindCompareHover(series, { width, height, pad, plotW, plotH, minTime, maxTime, xForTime, yFor, rsiYFor });
   bindChartCompareControls(payload);

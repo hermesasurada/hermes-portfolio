@@ -213,20 +213,6 @@
   font-weight: 45 920;
   font-display: swap;
 }
-/* 구형 세리프 폰트는 정적 호환을 위해 보존하지만 새 디자인은 산세리프를 사용한다. */
-@font-face {
-  font-family: "Noto Serif KR";
-  src: url("/static/NotoSerifKR-600-latin.woff2") format("woff2");
-  font-weight: 600;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+2000-206F;
-}
-@font-face {
-  font-family: "Noto Serif KR";
-  src: url("/static/NotoSerifKR-600-korean.woff2") format("woff2");
-  font-weight: 600;
-  font-display: swap;
-}
 h1,
 #tableTitle,
 #chartName,
@@ -5190,7 +5176,7 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   padding: 4px 6px;
 }
 
-/* ── 반응형 ① 모바일(≤560px) — 배당이력 모달 ───────────────────────────── */
+/* ── 반응형 ① 모바일(≤700px) — 배당이력 모달 ───────────────────────────── */
 @media (max-width: 700px) {
   /* 1열 4줄(약 150px)이던 요약을 2열 2줄로 — 표가 더 길게 보이고 팝업이 한 화면에 들어간다 */
   .dividend-history-stats { margin-top: 0; }
@@ -6368,7 +6354,7 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   }
 }
 
-/* ── 반응형 ③ 모바일(≤560px) — 통계 보드·차트 ──────────────────────────── */
+/* ── 반응형 ③ 모바일(≤700px) — 통계 보드·차트 ──────────────────────────── */
 @media (max-width: 700px) {
   .watch-modal {
     width: calc(100vw - 16px);

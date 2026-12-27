@@ -127,5 +127,37 @@ function bindHoverPointerEvents(hoverLayer, showPoint, hide) {
   });
 }
 
+// 비교·성과 차트 공용 가리킴: 커서 x → 시각을 구해 세로선을 옮기고, 차트마다 다른 점 옮기기(moveDots)와
+// 툴팁 내용(tooltipHtml)을 부른다. 툴팁은 HTML 오버레이(#compareTooltip).
+function bindSeriesHover(series, geometry, moveDots, tooltipHtml) {
+  const svg = document.querySelector("#chartCanvas svg");
+  const canvas = document.getElementById("chartCanvas");
+  const hoverLayer = document.getElementById("chartHoverLayer");
+  const hoverGroup = document.getElementById("chartHoverGroup");
+  const hoverLine = document.getElementById("chartHoverLine");
+  const tooltip = document.getElementById("compareTooltip");
+  if (!svg || !canvas || !hoverLayer || !hoverGroup || !hoverLine || !tooltip) return;
+  const showPoint = clientX => {
+    const rect = svg.getBoundingClientRect();
+    const svgX = (clientX - rect.left) / rect.width * geometry.width;
+    const ratio = Math.min(1, Math.max(0, (svgX - geometry.pad.left) / geometry.plotW));
+    const targetTime = geometry.minTime + ratio * (geometry.maxTime - geometry.minTime);
+    const x = geometry.xForTime(targetTime);
+    const mainPoint = nearestChartPoint(series[0]?.points || [], targetTime);
+    const dateText = mainPoint?.date || new Date(targetTime).toISOString().slice(0, 10);
+    hoverGroup.classList.remove("hidden");
+    hoverLine.setAttribute("x1", x.toFixed(2));
+    hoverLine.setAttribute("x2", x.toFixed(2));
+    moveDots(targetTime, x);
+    tooltip.innerHTML = tooltipHtml(targetTime, dateText);
+    tooltip.classList.remove("hidden");
+    placeChartHoverTooltip(tooltip, canvas, rect, geometry, x);
+  };
+  bindHoverPointerEvents(hoverLayer, showPoint, () => {
+    hoverGroup.classList.add("hidden");
+    tooltip.classList.add("hidden");
+  });
+}
+
 // 파일 끝 로드 마커 — 파스 에러·태그 미닫힘 시 이 줄이 실행되지 않아 부트 검사에 걸린다
 (window.__loaded = window.__loaded || new Set()).add("chart-utils");

@@ -821,8 +821,8 @@ function updateHeroSummary(byAccount, totalStats, accounts) {
   renderHeroSummaryPage();
 }
 
-function renderAccounts() {
-  // 계좌현황과 메인 포트폴리오 표는 실제 보유 수량이 있는 행만 집계한다.
+// 계좌별 평가액·당일 손익 합계(byAccount)와 전체 합계(totalStats). 실제 보유 수량이 있는 행만 센다.
+function accountTotals() {
   const rows = filteredRows({ ignoreAccount: true, ignoreAggregate: true, ignoreCurrency: true });
   const byAccount = new Map();
   rows.forEach(r => {
@@ -837,7 +837,6 @@ function renderAccounts() {
     current.count += 1;
     byAccount.set(r.accountId, current);
   });
-  const accounts = flattenAccounts().filter(a => byAccount.has(a.id));
   const totalStats = Array.from(byAccount.values()).reduce(
     (acc, item) => {
       acc.value_krw += item.value_krw || 0;
@@ -847,6 +846,11 @@ function renderAccounts() {
     },
     { value_krw: 0, change_krw: 0, previous_krw: 0 }
   );
+  return { byAccount, totalStats };
+}
+
+// 사이드바 계좌 목록 — 전체 단추와 종류 묶음(해외주식·한국개별주·연금·기타·비트코인).
+function accountListMarkup(accounts, byAccount, totalStats) {
   const total = {
     id: "all",
     name: "전체 계좌",
@@ -890,8 +894,20 @@ function renderAccounts() {
       </div>
     `;
   }).join("");
-  document.getElementById("accounts").innerHTML = totalButton + groupHtml;
-  updateHeroSummary(byAccount, totalStats, accounts);
+  return totalButton + groupHtml;
+}
+
+// 계좌 선택이 바뀐 뒤: 선택을 정리·저장하고 화면과 거래내역을 다시 받는다.
+function accountSelectionChanged(accounts) {
+  normalizeSelection(accounts);
+  saveAccountSelection();
+  render();
+  if (performanceChartOpen) openPerformanceChart();
+  loadTransactions().catch(showTradeError);
+}
+
+// 계좌 단추(하나씩 켜고 끄기)와 묶음 머리(묶음 통째로 켜고 끄기).
+function bindAccountButtons(accounts) {
   document.querySelectorAll(".account").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.account;
@@ -911,11 +927,7 @@ function renderAccounts() {
           selectedAccounts.add(id);
         }
       }
-      normalizeSelection(accounts);
-      saveAccountSelection();
-      render();
-      if (performanceChartOpen) openPerformanceChart();
-      loadTransactions().catch(showTradeError);
+      accountSelectionChanged(accounts);
     });
   });
   document.querySelectorAll(".group-head").forEach(btn => {
@@ -931,13 +943,17 @@ function renderAccounts() {
         if (allSelected) selectedAccounts.delete(id);
         else selectedAccounts.add(id);
       });
-      normalizeSelection(accounts);
-      saveAccountSelection();
-      render();
-      if (performanceChartOpen) openPerformanceChart();
-      loadTransactions().catch(showTradeError);
+      accountSelectionChanged(accounts);
     });
   });
+}
+
+function renderAccounts() {
+  const { byAccount, totalStats } = accountTotals();
+  const accounts = flattenAccounts().filter(a => byAccount.has(a.id));
+  document.getElementById("accounts").innerHTML = accountListMarkup(accounts, byAccount, totalStats);
+  updateHeroSummary(byAccount, totalStats, accounts);
+  bindAccountButtons(accounts);
 }
 
 function filteredRows(options = {}) {
@@ -1532,52 +1548,16 @@ function syncPcFrozenColumns() {
   });
 }
 
-function renderTable() {
-  ensureTabSortKey("detail");
-  syncTransactionPanel();
-  syncFilterToggleControls();
-  syncDetailTabs();
-  // 차트에서는 목록 표가 보이지 않는다. 숨은 40~234행을 다시 만들고 통계까지
-  // 조회하면 초기 차트 로딩과 자동갱신만 느려지므로 목록 복귀 때 재구성한다.
-  if (chartTicker || performanceChartOpen) return;
-  if (interestModeActive()) {
-    renderInterestMainTable();
-    return;
+// 계좌 표의 한 줄. 직전 렌더 대비 현재가가 바뀐 종목만 가격 칸이 깜빡인다(정렬·필터 재렌더는 가격이 같아 깜빡이지 않는다).
+function detailRowMarkup(r, hideExtendedColumn) {
+  const noPosition = !hasPosition(r);
+  const prevPrice = priceFlashMap.get(r.ticker);
+  const priceNum = Number(r.current_price);
+  let pulse = "";
+  if (prevPrice != null && Number.isFinite(priceNum) && priceNum !== prevPrice) {
+    pulse = priceNum > prevPrice ? " price-pulse-up" : " price-pulse-down";
   }
-  const rows = applyTagFilter(statsRows(filteredRows()).map(attachConsensus).filter(row => matchesNameFilter(row)));
-  syncDetailColumnPreset(rows);
-  sortRows(rows, "detail");
-  if (rows.some(row => row.ticker && !statsData[row.ticker])) loadStatsForRows(rows);
-  // 애널리스트 컨센서스 열(2026-11-20, 관심목록과 같은 항목) — 도착하면 다시 그린다.
-  loadQuotesForRows(rows.filter(consensusCandidate).map(row => row.ticker), () => renderTable());
-  // 연장 컬럼은 장 상태만이 아니라 실제 값 유무로도 감춘다 — 국내 종목만
-  // 선택하면 전 행이 '-'인 빈 컬럼이 남았다. null을 Number()로 넘기면 0이
-  // 되어 유한값으로 오판하므로 != null 검사를 먼저 한다(관심목록의
-  // hasInterestColumnValue와 같은 규칙).
-  const hasExtendedValues = rows.some(row =>
-    row.extended_change_pct != null && Number.isFinite(Number(row.extended_change_pct)));
-  // 값 유무만으로 판단한다. 미국 정규장이어도 한국 NXT 연장가가 남아 있을 수
-  // 있어(그 반대도) 한쪽 시장 상태로 가리면 멀쩡한 값이 사라진다.
-  const hideExtendedColumn = !hasExtendedValues;
-  const accounts = flattenAccounts();
-  const selected = selectionMode === "all" ? accounts : accounts.filter(a => selectedAccounts.has(a.id));
-  document.querySelector("#detailTableWrap thead .extended-change-col")
-    ?.classList.toggle("hidden", hideExtendedColumn);
-  updateSortHeaders();
-  if (!chartTicker) {
-    document.getElementById("tableTitle").textContent = selectionMode === "all" ? "전체 계좌" : selected.length === 1 ? `${selected[0].memberName} · ${selected[0].name}` : selected.length > 1 ? `${selected.length}개 계좌` : "선택 없음";
-  }
-  document.getElementById("rowCountValue").textContent = rows.length;
-  document.getElementById("holdings").innerHTML = rows.map(r => {
-    const noPosition = !hasPosition(r);
-    // 직전 렌더 대비 현재가가 바뀐 종목만 가격 셀에 펄스 (정렬·필터 재렌더는 가격 동일→펄스 없음)
-    const prevPrice = priceFlashMap.get(r.ticker);
-    const priceNum = Number(r.current_price);
-    let pulse = "";
-    if (prevPrice != null && Number.isFinite(priceNum) && priceNum !== prevPrice) {
-      pulse = priceNum > prevPrice ? " price-pulse-up" : " price-pulse-down";
-    }
-    return `
+  return `
     <tr class="${tableRowClass(r)}">
       <td class="logo-cell">${companyProfileLogo(r)}</td>
       <td>
@@ -1663,7 +1643,45 @@ function renderTable() {
       <td><span class="row-actions">${favoriteStarMarkup(r)}${r.is_watchlist ? "" : `<button class="ghost-btn tx-pick" type="button" data-account="${esc(r.accountId)}" data-ticker="${esc(r.ticker)}">거래</button>`}</span></td>
     </tr>
   `;
-  }).join("") || detailEmptyRow();
+}
+
+function renderTable() {
+  ensureTabSortKey("detail");
+  syncTransactionPanel();
+  syncFilterToggleControls();
+  syncDetailTabs();
+  // 차트에서는 목록 표가 보이지 않는다. 숨은 40~234행을 다시 만들고 통계까지
+  // 조회하면 초기 차트 로딩과 자동갱신만 느려지므로 목록 복귀 때 재구성한다.
+  if (chartTicker || performanceChartOpen) return;
+  if (interestModeActive()) {
+    renderInterestMainTable();
+    return;
+  }
+  const rows = applyTagFilter(statsRows(filteredRows()).map(attachConsensus).filter(row => matchesNameFilter(row)));
+  syncDetailColumnPreset(rows);
+  sortRows(rows, "detail");
+  if (rows.some(row => row.ticker && !statsData[row.ticker])) loadStatsForRows(rows);
+  // 애널리스트 컨센서스 열(2026-11-20, 관심목록과 같은 항목) — 도착하면 다시 그린다.
+  loadQuotesForRows(rows.filter(consensusCandidate).map(row => row.ticker), () => renderTable());
+  // 연장 컬럼은 장 상태만이 아니라 실제 값 유무로도 감춘다 — 국내 종목만
+  // 선택하면 전 행이 '-'인 빈 컬럼이 남았다. null을 Number()로 넘기면 0이
+  // 되어 유한값으로 오판하므로 != null 검사를 먼저 한다(관심목록의
+  // hasInterestColumnValue와 같은 규칙).
+  const hasExtendedValues = rows.some(row =>
+    row.extended_change_pct != null && Number.isFinite(Number(row.extended_change_pct)));
+  // 값 유무만으로 판단한다. 미국 정규장이어도 한국 NXT 연장가가 남아 있을 수
+  // 있어(그 반대도) 한쪽 시장 상태로 가리면 멀쩡한 값이 사라진다.
+  const hideExtendedColumn = !hasExtendedValues;
+  const accounts = flattenAccounts();
+  const selected = selectionMode === "all" ? accounts : accounts.filter(a => selectedAccounts.has(a.id));
+  document.querySelector("#detailTableWrap thead .extended-change-col")
+    ?.classList.toggle("hidden", hideExtendedColumn);
+  updateSortHeaders();
+  if (!chartTicker) {
+    document.getElementById("tableTitle").textContent = selectionMode === "all" ? "전체 계좌" : selected.length === 1 ? `${selected[0].memberName} · ${selected[0].name}` : selected.length > 1 ? `${selected.length}개 계좌` : "선택 없음";
+  }
+  document.getElementById("rowCountValue").textContent = rows.length;
+  document.getElementById("holdings").innerHTML = rows.map(r => detailRowMarkup(r, hideExtendedColumn)).join("") || detailEmptyRow();
   // 다음 렌더의 펄스 판정용으로 현재가 스냅샷 갱신
   rows.forEach(r => {
     const priceNum = Number(r.current_price);

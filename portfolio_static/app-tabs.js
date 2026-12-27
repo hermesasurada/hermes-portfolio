@@ -170,57 +170,62 @@ async function loadDividendsForSelection() {
   }
 }
 
-function renderDividendTable() {
-  if (dividendLoadKey !== dividendSelectionKey() || !dividendData) {
-    loadDividendsForSelection();
-    return;
-  }
-  const tagRows = applyTagFilter([...(dividendData.rows || [])]);
-  const rows = renderDividendFilters(tagRows);
-  const count = document.getElementById("dividendsCount");
-  if (count) count.textContent = `${rows.length}건`;
-  const empty = `<tr><td colspan="15" class="flat">${tagRows.length && !rows.length ? "고른 이름·통화의 배당 없음" : tagFilterSelection.size && dividendData.rows?.length ? "선택한 태그 종목의 예정 배당 없음" : "예정 배당 없음"}</td></tr>`;
-  const dateCell = (value, estimated) => `<span class="${estimated ? "estimated-date" : "confirmed-date"}">${dividendDateText(value)}</span>`;
+// ── 배당 표의 칸·줄 조각 ──
+function dividendDateCell(value, estimated) {
+  return `<span class="${estimated ? "estimated-date" : "confirmed-date"}">${dividendDateText(value)}</span>`;
+}
+
   // 계좌 칸은 이름만(2026-12-05 사용자 지시 — 계좌명 삭제). 계좌명은 칸에 올리면 보이는 설명으로만 남긴다.
-  const accountNames = new Map((typeof flattenAccounts === "function" && data?.members ? flattenAccounts() : [])
+function dividendAccountNames() {
+  return new Map((typeof flattenAccounts === "function" && data?.members ? flattenAccounts() : [])
     .map(account => [String(account.id), account.name]));
-  const targetCell = row => {
-    const owner = dividendOwnerOf(row);
-    const account = accountNames.get(String(row.account_id ?? "")) || "";
-    return `<td class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span></td>`;
-  };
+}
+
+function dividendTargetCell(row, accountNames) {
+  const owner = dividendOwnerOf(row);
+  const account = accountNames.get(String(row.account_id ?? "")) || "";
+  return `<td class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span></td>`;
+}
+
   // 종목 칸 앞 로고(2026-12-05): 계좌·관심목록과 같은 로고(logoMarkup), 로고 정보는 시세 목록(data.tickers)에서
-  const nameCell = row => {
-    const name = row.name || row.ticker || "-";
-    const meta = typeof findTickerMeta === "function" ? findTickerMeta(row.ticker) : null;
-    return `<td class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span></td>`;
-  };
+function dividendNameCell(row) {
+  const name = row.name || row.ticker || "-";
+  const meta = typeof findTickerMeta === "function" ? findTickerMeta(row.ticker) : null;
+  return `<td class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span></td>`;
+}
+
   // 금액·세율·환율은 자릿수를 고정해 오른쪽 정렬에서 소수점이 세로로 맞게 한다(2026-12-05 사용자 지적 '정렬이 이상해')
-  const taxRateText = value => {
-    const rate = Number(value);
-    return Number.isFinite(rate) && rate !== 0 ? fixedDigits(rate, 2) : "-";
-  };
-  const taxMoneyText = (value, currency) => {
-    const tax = Number(value);
-    return Number.isFinite(tax) && tax !== 0 ? dividendTableMoneyText(tax, currency) : "-";
-  };
-  const today = todayLocal();
-  const payDateValue = row => {
-    const value = String(row.pay_date || "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
-  };
-  // 지급일이 오늘보다 앞선 행만 '지난 배당'이다. 오늘 지급분은 오늘 마커 아래(앞으로 올 쪽)에 둔다
-  // (2026-09-29 사용자 지시 — 9/29 지급 QLD가 마커 위에 붙어 있었다). 행 스타일도 같은 기준을 쓴다.
-  const isPastPayment = row => Boolean(payDateValue(row)) && payDateValue(row) < today;
+function dividendTaxRateText(value) {
+  const rate = Number(value);
+  return Number.isFinite(rate) && rate !== 0 ? fixedDigits(rate, 2) : "-";
+}
+
+function dividendTaxMoneyText(value, currency) {
+  const tax = Number(value);
+  return Number.isFinite(tax) && tax !== 0 ? dividendTableMoneyText(tax, currency) : "-";
+}
+
+function dividendPayDateValue(row) {
+  const value = String(row.pay_date || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
+
+// 지급일이 오늘보다 앞선 행만 '지난 배당'이다. 오늘 지급분은 오늘 마커 아래(앞으로 올 쪽)에 둔다
+// (2026-09-29 사용자 지시 — 9/29 지급 QLD가 마커 위에 붙어 있었다). 행 스타일도 같은 기준을 쓴다.
+function dividendIsPastPayment(row, today) {
+  return Boolean(dividendPayDateValue(row)) && dividendPayDateValue(row) < today;
+}
+
+// 지급일 정렬일 때 지난 배당과 앞으로 올 배당 사이에 '오늘' 표식 줄을 끼운다.
+function insertDividendTodayMarker(groupedRows, rows, today) {
   const dateSort = sortState.dividend?.key === "pay_date";
   const boundaryPaidState = (sortState.dividend?.dir || 1) < 0;
-  const hasPaid = rows.some(isPastPayment);
-  const hasUpcoming = rows.some(row => payDateValue(row) >= today);
-  const groupedRows = groupedDividendRows(rows);
+  const hasPaid = rows.some(row => dividendIsPastPayment(row, today));
+  const hasUpcoming = rows.some(row => dividendPayDateValue(row) >= today);
   if (dateSort && hasPaid && hasUpcoming) {
     const targetIndex = groupedRows.findIndex(item => {
       if (item.kind !== "row") return false;
-      return Boolean(payDateValue(item.row)) && isPastPayment(item.row) === boundaryPaidState;
+      return Boolean(dividendPayDateValue(item.row)) && dividendIsPastPayment(item.row, today) === boundaryPaidState;
     });
     if (targetIndex >= 0) {
       const target = groupedRows[targetIndex];
@@ -234,25 +239,24 @@ function renderDividendTable() {
       groupedRows.splice(insertIndex, 0, { kind: "today" });
     }
   }
-  const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
-  const todayLabel = `${todayMonth}월 ${todayDay}일`;
-  // 값이 하나도 없는 세금·세율·환율 열은 접는다(2026-11-20 디자인 재검토 10) — 원화 계좌만 고르면 세 열이 모두 '-'였다.
-  const wrap = document.getElementById("dividendTableWrap");
-  const nonZero = key => rows.some(row => Number.isFinite(Number(row[key])) && Number(row[key]) !== 0);
-  wrap?.classList?.toggle("dividend-no-tax", !nonZero("tax") && !nonZero("tax_rate"));
-  wrap?.classList?.toggle("dividend-no-fx", !rows.some(row => row.fx_rate != null && Number.isFinite(Number(row.fx_rate))));
-  // 항목 줄무늬(2026-11-26 사용자 지시 '항목 간 구분'): 한 배당 회차(같은 종목·회차의 대상별 줄 묶음)마다
-  // 바탕을 번갈아 깐다. 행 단위 줄무늬가 아니라 묶음 단위라 이어진 줄은 같은 바탕이다. 달이 바뀌면 처음부터.
+}
+
+// 항목 줄무늬(2026-11-26 사용자 지시 '항목 간 구분'): 한 배당 회차(같은 종목·회차의 대상별 줄 묶음)마다
+// 바탕을 번갈아 깐다. 행 단위 줄무늬가 아니라 묶음 단위라 이어진 줄은 같은 바탕이다. 달이 바뀌면 처음부터.
+function dividendBandFlags(groupedRows) {
   let bandIndex = -1;
-  const bandOf = groupedRows.map((item, itemIndex) => {
+  return groupedRows.map((item, itemIndex) => {
     if (item.kind === "month") bandIndex = -1;
     if (item.kind !== "row") return false;
     if (!dividendRowContinues(groupedRows[itemIndex - 1], item)) bandIndex += 1;
     return bandIndex % 2 === 1;
   });
-  const band = itemIndex => (bandOf[itemIndex] ? " dividend-band" : "");
-  document.getElementById("dividendRows").innerHTML = rows.length ? groupedRows.map((item, itemIndex) => {
-    if (item.kind === "today") return `
+}
+
+function dividendTodayRowMarkup(today) {
+  const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
+  const todayLabel = `${todayMonth}월 ${todayDay}일`;
+  return `
       <tr class="dividend-today-row">
         <td colspan="15">
           <span class="dividend-today-marker">
@@ -263,8 +267,10 @@ function renderDividendTable() {
         </td>
       </tr>
     `;
-    const collapsed = item.kind === "month" && dividendMonthCollapsed(item.key, today);
-    if (item.kind === "month") return `
+}
+
+function dividendMonthRowMarkup(item, collapsed) {
+  return `
     <tr class="dividend-month-row ${collapsed ? "collapsed" : ""}" data-month="${esc(item.key)}">
       <td colspan="15">
         <div class="dividend-month-summary">
@@ -275,48 +281,83 @@ function renderDividendTable() {
       </td>
     </tr>
   `;
-    if (dividendMonthCollapsed(item.monthKey, today)) return "";
-    const paid = isPastPayment(item.row);
-    // 같은 종목·같은 회차가 대상(계좌 주인)마다 한 줄씩 이어지면, 둘째 줄부터는 대상별 숫자만 남긴다 —
-    // 지급일·종목명·주당배당금·배당율·배당락일·상세는 윗줄과 같아 되풀이하지 않는다. 합치지 않으므로 값은 그대로다.
-    if (dividendRowContinues(groupedRows[itemIndex - 1], item)) return `
-    <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"} dividend-same-row${band(itemIndex)}">
+}
+
+  // 같은 종목·같은 회차가 대상(계좌 주인)마다 한 줄씩 이어지면, 둘째 줄부터는 대상별 숫자만 남긴다 —
+  // 지급일·종목명·주당배당금·배당율·배당락일·상세는 윗줄과 같아 되풀이하지 않는다. 합치지 않으므로 값은 그대로다.
+function dividendContinuedRowMarkup(row, paid, bandClass, accountNames) {
+  return `
+    <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"} dividend-same-row${bandClass}">
       <td></td>
-      ${targetCell(item.row)}
-      <td class="dividend-name"><span class="sr-only">${esc(item.row.name || item.row.ticker || "-")}</span></td>
+      ${dividendTargetCell(row, accountNames)}
+      <td class="dividend-name"><span class="sr-only">${esc(row.name || row.ticker || "-")}</span></td>
       <td class="dividend-yield"></td>
       <td></td>
-      <td>${dividendQtyCell(item.row)}</td>
-      <td>${dividendTableMoneyText(item.row.gross, item.row.currency)}</td>
-      <td class="tax-dividend">${taxMoneyText(item.row.tax, item.row.currency)}</td>
-      <td class="tax-rate">${taxRateText(item.row.tax_rate)}</td>
-      <td class="net-dividend">${dividendTableMoneyText(item.row.net, item.row.currency)}</td>
-      <td class="fx-rate">${dividendTableFxText(item.row.fx_rate)}</td>
-      <td class="net-krw">${dividendKrwText(item.row.net_krw)}</td>
+      <td>${dividendQtyCell(row)}</td>
+      <td>${dividendTableMoneyText(row.gross, row.currency)}</td>
+      <td class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
+      <td class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
+      <td class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
+      <td class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
+      <td class="net-krw">${dividendKrwText(row.net_krw)}</td>
       <td class="dividend-growth"></td>
       <td class="dividend-ex-date"></td>
       <td class="dividend-detail-cell"></td>
     </tr>
   `;
-    return `
-    <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"}${band(itemIndex)}">
-      <td>${dateCell(item.row.pay_date, item.row.pay_date_estimated)}</td>
-      ${targetCell(item.row)}
-      ${nameCell(item.row)}
-      <td class="dividend-yield">${dividendYieldChip(item.row.dividend_yield)}</td>
-      <td>${dividendAmountCell(item.row)}</td>
-      <td>${dividendQtyCell(item.row)}</td>
-      <td>${dividendTableMoneyText(item.row.gross, item.row.currency)}</td>
-      <td class="tax-dividend">${taxMoneyText(item.row.tax, item.row.currency)}</td>
-      <td class="tax-rate">${taxRateText(item.row.tax_rate)}</td>
-      <td class="net-dividend">${dividendTableMoneyText(item.row.net, item.row.currency)}</td>
-      <td class="fx-rate">${dividendTableFxText(item.row.fx_rate)}</td>
-      <td class="net-krw">${dividendKrwText(item.row.net_krw)}</td>
-      <td class="dividend-growth">${signedPercentText(item.row.dividend_growth_5y, 1)}</td>
-      <td class="dividend-ex-date">${dateCell(item.row.ex_date, item.row.ex_date_estimated)}</td>
-      <td class="dividend-detail-cell"><button class="ghost-btn dividend-detail-btn" type="button" data-dividend-history="${esc(item.row.ticker)}">상세</button></td>
+}
+
+function dividendFullRowMarkup(row, paid, bandClass, accountNames) {
+  return `
+    <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"}${bandClass}">
+      <td>${dividendDateCell(row.pay_date, row.pay_date_estimated)}</td>
+      ${dividendTargetCell(row, accountNames)}
+      ${dividendNameCell(row)}
+      <td class="dividend-yield">${dividendYieldChip(row.dividend_yield)}</td>
+      <td>${dividendAmountCell(row)}</td>
+      <td>${dividendQtyCell(row)}</td>
+      <td>${dividendTableMoneyText(row.gross, row.currency)}</td>
+      <td class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
+      <td class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
+      <td class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
+      <td class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
+      <td class="net-krw">${dividendKrwText(row.net_krw)}</td>
+      <td class="dividend-growth">${signedPercentText(row.dividend_growth_5y, 1)}</td>
+      <td class="dividend-ex-date">${dividendDateCell(row.ex_date, row.ex_date_estimated)}</td>
+      <td class="dividend-detail-cell"><button class="ghost-btn dividend-detail-btn" type="button" data-dividend-history="${esc(row.ticker)}">상세</button></td>
     </tr>
   `;
+}
+
+function renderDividendTable() {
+  if (dividendLoadKey !== dividendSelectionKey() || !dividendData) {
+    loadDividendsForSelection();
+    return;
+  }
+  const tagRows = applyTagFilter([...(dividendData.rows || [])]);
+  const rows = renderDividendFilters(tagRows);
+  const count = document.getElementById("dividendsCount");
+  if (count) count.textContent = `${rows.length}건`;
+  const empty = `<tr><td colspan="15" class="flat">${tagRows.length && !rows.length ? "고른 이름·통화의 배당 없음" : tagFilterSelection.size && dividendData.rows?.length ? "선택한 태그 종목의 예정 배당 없음" : "예정 배당 없음"}</td></tr>`;
+  const accountNames = dividendAccountNames();
+  const today = todayLocal();
+  const groupedRows = groupedDividendRows(rows);
+  insertDividendTodayMarker(groupedRows, rows, today);
+  // 값이 하나도 없는 세금·세율·환율 열은 접는다(2026-11-20 디자인 재검토 10) — 원화 계좌만 고르면 세 열이 모두 '-'였다.
+  const wrap = document.getElementById("dividendTableWrap");
+  const nonZero = key => rows.some(row => Number.isFinite(Number(row[key])) && Number(row[key]) !== 0);
+  wrap?.classList?.toggle("dividend-no-tax", !nonZero("tax") && !nonZero("tax_rate"));
+  wrap?.classList?.toggle("dividend-no-fx", !rows.some(row => row.fx_rate != null && Number.isFinite(Number(row.fx_rate))));
+  const bandOf = dividendBandFlags(groupedRows);
+  document.getElementById("dividendRows").innerHTML = rows.length ? groupedRows.map((item, itemIndex) => {
+    if (item.kind === "today") return dividendTodayRowMarkup(today);
+    if (item.kind === "month") return dividendMonthRowMarkup(item, dividendMonthCollapsed(item.key, today));
+    if (dividendMonthCollapsed(item.monthKey, today)) return "";
+    const paid = dividendIsPastPayment(item.row, today);
+    const bandClass = bandOf[itemIndex] ? " dividend-band" : "";
+    return dividendRowContinues(groupedRows[itemIndex - 1], item)
+      ? dividendContinuedRowMarkup(item.row, paid, bandClass, accountNames)
+      : dividendFullRowMarkup(item.row, paid, bandClass, accountNames);
   }).join("") : empty;
   document.querySelectorAll(".dividend-month-row").forEach(row => {
     row.addEventListener("click", event => {
@@ -418,25 +459,13 @@ function initDividendHistoryCollapsedYears(payload, rows) {
   );
 }
 
-function renderDividendHistory(payload) {
-  const rows = payload.rows || [];
-  const summary = payload.summary || {};
-  const body = document.getElementById("dividendHistoryBody");
-  document.getElementById("dividendHistoryName").textContent = payload.name || payload.ticker || "-";
-  document.getElementById("dividendHistoryTicker").textContent = payload.ticker || "-";
-  // 이력이 없으면 지급주기도 없다(서버 기본값 '연배당'을 그대로 붙이지 않는다 — SPCX).
-  const freqLabel = rows.length ? payload.summary?.frequency_label : "";
-  document.getElementById("dividendHistoryFreq").textContent = freqLabel ? `(${freqLabel})` : "";
-  if (!rows.length) {
-    body.innerHTML = `<div class="dividend-history-empty">${payload.start_year || 2010}년 이후 배당이력 없음</div>`;
-    return;
-  }
-  initDividendHistoryCollapsedYears(payload, rows);
+// 배당이력 팝업 아래 요약판의 두 열(최근 성장률·최근 인상 | 3년·5년 CAGR).
+function dividendHistorySummaryColumns(payload, summary) {
   const estimatedGrowthMark = `<small class="history-growth-basis" title="현재 귀속연도 예상 연간배당 기준">*</small>`;
   const rollingGrowth = summary.rolling_monthly_growth;
   const latestGrowthLabel = rollingGrowth ? "최근 4개월 전년비" : (summary.latest_growth_estimated ? "예상 성장률" : "최근 성장률");
   // 지급주기는 타이틀 옆 괄호로, 연환산은 표의 예상 연간배당과 중복이라 보드에서 제외
-  const summaryColumns = [
+  return [
     [
       [latestGrowthLabel, `${dividendHistoryPercent(summary.latest_growth_pct)}${summary.latest_growth_estimated ? estimatedGrowthMark : ""}`],
       rollingGrowth
@@ -456,6 +485,107 @@ function renderDividendHistory(payload) {
       ["5년 CAGR", `${dividendHistoryPercent(summary.cagr_5y)}${summary.cagr_5y_estimated ? estimatedGrowthMark : ""}`],
     ],
   ];
+}
+
+// 귀속연도 하나의 줄들 — 접혀 있으면 한 줄, 펼쳐 있으면 회차마다 한 줄(연도·연간배당·성장률 칸은 첫 줄에만).
+function dividendHistoryYearRowsMarkup(row, rowIndex, payload) {
+  const details = (row.payments_detail && row.payments_detail.length)
+    ? row.payments_detail
+    : [null];
+  const yearKey = String(row.year);
+  const rowCollapsible = dividendHistoryYearCollapsible(row);
+  const collapsed = rowCollapsible && collapsedDividendHistoryYears.has(yearKey);
+  const detailCount = row.payments_detail?.length || 0;
+  const toggleLabel = `${row.year}년 배당 상세 ${collapsed ? "펼치기" : "접기"}`;
+  const yearCell = `
+    <td class="history-year-cell${rowCollapsible ? "" : " history-year-static"}"${
+      rowCollapsible
+        ? ` data-dividend-history-year="${esc(yearKey)}" aria-label="${esc(toggleLabel)}"`
+        : ""
+    }>
+      ${rowCollapsible ? `
+        <button class="history-year-toggle" type="button" data-dividend-history-year="${esc(yearKey)}" aria-expanded="${collapsed ? "false" : "true"}" aria-label="${esc(toggleLabel)}">
+          <span class="history-year-chevron" aria-hidden="true">${collapsed ? "›" : "⌄"}</span>
+        </button>
+      ` : ""}
+      <span class="history-year-anchor">
+        <strong>${row.year}</strong>
+      </span>
+    </td>`;
+  const amountCell = `
+    <td class="history-annual-cell">
+      <span class="history-annual-anchor history-amount-anchor">
+        <span class="history-amount">${dividendAmountText(row.amount, payload.currency)}</span>
+        ${row.estimated_amount != null && row.estimated_amount > row.amount
+          ? `<span class="history-estimate" title="예상 연간배당"><span class="label-full">예상 ${dividendMoneyText(row.estimated_amount, payload.currency)}</span><span class="label-short">(${dividendMoneyText(row.estimated_amount, payload.currency)})</span></span>`
+          : ""}
+      </span>
+    </td>`;
+  const growthCell = `<td class="history-annual-cell"><span class="history-annual-anchor">${
+    row.growth_pct == null
+      ? "-"
+      : `${dividendHistoryPercent(row.growth_pct)}${
+          row.growth_basis === "estimate"
+            ? `<span class="history-growth-basis" title="현재 귀속연도 예상 연간배당 기준">*</span>`
+            : row.growth_basis === "rolling_4m"
+              ? `<span class="history-growth-basis" title="최근 4개월 합계와 전년 동일 4개월 합계 비교">4M</span>`
+            : row.growth_basis === "first_payment"
+              ? `<span class="history-growth-basis" title="연간 미완결 — 해당 연도 최초 배당금 기준">*</span>`
+              : ""
+        }`
+  }</span></td>`;
+  const emptyGroupCells = `
+    <td class="history-group-empty"></td>
+    <td class="history-group-empty"></td>
+    <td class="history-group-empty"></td>`;
+  if (collapsed) {
+    return `
+      <tr class="history-year-collapsed ${rowIndex > 0 ? "history-year-start" : ""}">
+        ${yearCell}${amountCell}${growthCell}
+        <td class="history-collapsed-summary" colspan="3">${fmt.format(detailCount)}건 접힘</td>
+      </tr>
+    `;
+  }
+  return details.map((detail, index) => {
+    const distributionLabel = detail?.distribution_type === "capital_gain"
+      ? "자본이득"
+      : detail?.is_special ? "특별배당" : "";
+    const compactDistributionLabel = distributionLabel === "특별배당" ? "특별" : distributionLabel;
+    const specialGroupCells = `
+      <td class="history-group-empty"></td>
+      <td class="history-special-note" colspan="2">${distributionLabel}</td>`;
+    return `
+      <tr class="${index === 0 && rowIndex > 0 ? "history-year-start" : ""}">
+        ${index === 0
+          ? `${yearCell}${amountCell}${growthCell}`
+          : detail?.is_special ? specialGroupCells : emptyGroupCells}
+        <td class="history-detail-date">${detail ? shortDateText(detail.entitlement_date) : "-"}</td>
+        <td class="history-detail-date">${detail
+          ? `<span class="${detail.pay_date_estimated ? "estimated-date" : "confirmed-date"}">${shortDateText(detail.pay_date)}</span>`
+          : "-"}</td>
+        <td class="history-detail-amount">${
+          index === 0 && distributionLabel ? `<span class="history-special-note">${compactDistributionLabel}</span> ` : ""
+        }${detail ? dividendAmountText(detail.amount, payload.currency) : "-"}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function renderDividendHistory(payload) {
+  const rows = payload.rows || [];
+  const summary = payload.summary || {};
+  const body = document.getElementById("dividendHistoryBody");
+  document.getElementById("dividendHistoryName").textContent = payload.name || payload.ticker || "-";
+  document.getElementById("dividendHistoryTicker").textContent = payload.ticker || "-";
+  // 이력이 없으면 지급주기도 없다(서버 기본값 '연배당'을 그대로 붙이지 않는다 — SPCX).
+  const freqLabel = rows.length ? payload.summary?.frequency_label : "";
+  document.getElementById("dividendHistoryFreq").textContent = freqLabel ? `(${freqLabel})` : "";
+  if (!rows.length) {
+    body.innerHTML = `<div class="dividend-history-empty">${payload.start_year || 2010}년 이후 배당이력 없음</div>`;
+    return;
+  }
+  initDividendHistoryCollapsedYears(payload, rows);
+  const summaryColumns = dividendHistorySummaryColumns(payload, summary);
   body.innerHTML = `
     <div class="dividend-history-table-wrap">
       <table class="dividend-history-table detailed">
@@ -470,88 +600,7 @@ function renderDividendHistory(payload) {
           </tr>
         </thead>
         <tbody>
-          ${rows.map((row, rowIndex) => {
-            const details = (row.payments_detail && row.payments_detail.length)
-              ? row.payments_detail
-              : [null];
-            const yearKey = String(row.year);
-            const rowCollapsible = dividendHistoryYearCollapsible(row);
-            const collapsed = rowCollapsible && collapsedDividendHistoryYears.has(yearKey);
-            const detailCount = row.payments_detail?.length || 0;
-            const toggleLabel = `${row.year}년 배당 상세 ${collapsed ? "펼치기" : "접기"}`;
-            const yearCell = `
-              <td class="history-year-cell${rowCollapsible ? "" : " history-year-static"}"${
-                rowCollapsible
-                  ? ` data-dividend-history-year="${esc(yearKey)}" aria-label="${esc(toggleLabel)}"`
-                  : ""
-              }>
-                ${rowCollapsible ? `
-                  <button class="history-year-toggle" type="button" data-dividend-history-year="${esc(yearKey)}" aria-expanded="${collapsed ? "false" : "true"}" aria-label="${esc(toggleLabel)}">
-                    <span class="history-year-chevron" aria-hidden="true">${collapsed ? "›" : "⌄"}</span>
-                  </button>
-                ` : ""}
-                <span class="history-year-anchor">
-                  <strong>${row.year}</strong>
-                </span>
-              </td>`;
-            const amountCell = `
-              <td class="history-annual-cell">
-                <span class="history-annual-anchor history-amount-anchor">
-                  <span class="history-amount">${dividendAmountText(row.amount, payload.currency)}</span>
-                  ${row.estimated_amount != null && row.estimated_amount > row.amount
-                    ? `<span class="history-estimate" title="예상 연간배당"><span class="label-full">예상 ${dividendMoneyText(row.estimated_amount, payload.currency)}</span><span class="label-short">(${dividendMoneyText(row.estimated_amount, payload.currency)})</span></span>`
-                    : ""}
-                </span>
-              </td>`;
-            const growthCell = `<td class="history-annual-cell"><span class="history-annual-anchor">${
-              row.growth_pct == null
-                ? "-"
-                : `${dividendHistoryPercent(row.growth_pct)}${
-                    row.growth_basis === "estimate"
-                      ? `<span class="history-growth-basis" title="현재 귀속연도 예상 연간배당 기준">*</span>`
-                      : row.growth_basis === "rolling_4m"
-                        ? `<span class="history-growth-basis" title="최근 4개월 합계와 전년 동일 4개월 합계 비교">4M</span>`
-                      : row.growth_basis === "first_payment"
-                        ? `<span class="history-growth-basis" title="연간 미완결 — 해당 연도 최초 배당금 기준">*</span>`
-                        : ""
-                  }`
-            }</span></td>`;
-            const emptyGroupCells = `
-              <td class="history-group-empty"></td>
-              <td class="history-group-empty"></td>
-              <td class="history-group-empty"></td>`;
-            if (collapsed) {
-              return `
-                <tr class="history-year-collapsed ${rowIndex > 0 ? "history-year-start" : ""}">
-                  ${yearCell}${amountCell}${growthCell}
-                  <td class="history-collapsed-summary" colspan="3">${fmt.format(detailCount)}건 접힘</td>
-                </tr>
-              `;
-            }
-            return details.map((detail, index) => {
-              const distributionLabel = detail?.distribution_type === "capital_gain"
-                ? "자본이득"
-                : detail?.is_special ? "특별배당" : "";
-              const compactDistributionLabel = distributionLabel === "특별배당" ? "특별" : distributionLabel;
-              const specialGroupCells = `
-                <td class="history-group-empty"></td>
-                <td class="history-special-note" colspan="2">${distributionLabel}</td>`;
-              return `
-                <tr class="${index === 0 && rowIndex > 0 ? "history-year-start" : ""}">
-                  ${index === 0
-                    ? `${yearCell}${amountCell}${growthCell}`
-                    : detail?.is_special ? specialGroupCells : emptyGroupCells}
-                  <td class="history-detail-date">${detail ? shortDateText(detail.entitlement_date) : "-"}</td>
-                  <td class="history-detail-date">${detail
-                    ? `<span class="${detail.pay_date_estimated ? "estimated-date" : "confirmed-date"}">${shortDateText(detail.pay_date)}</span>`
-                    : "-"}</td>
-                  <td class="history-detail-amount">${
-                    index === 0 && distributionLabel ? `<span class="history-special-note">${compactDistributionLabel}</span> ` : ""
-                  }${detail ? dividendAmountText(detail.amount, payload.currency) : "-"}</td>
-                </tr>
-              `;
-            }).join("");
-          }).join("")}
+          ${rows.map((row, rowIndex) => dividendHistoryYearRowsMarkup(row, rowIndex, payload)).join("")}
         </tbody>
       </table>
     </div>

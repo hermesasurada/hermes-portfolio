@@ -901,9 +901,10 @@ function setMobileFiltersExpanded(expanded) {
   if (!expanded) closeInterestSectorPanel();
 }
 
-function initInterestWatchlists() {
-  initInterestSectorFilter();
-  // 창 렌더링: 스크롤할 때 그려 둔 구간을 벗어나면 그 자리 행을 다시 그린다. 한 번만 바인딩.
+// ── 관심목록 화면의 이벤트 묶기(시작할 때 한 번) ──
+
+// 창 렌더링: 스크롤할 때 그려 둔 구간을 벗어나면 그 자리 행을 다시 그린다. 모바일 필터 접기·펼치기.
+function bindInterestTableScroll() {
   // rAF에 미루지 않는다 — 판정이 싸고, rAF가 멈추는 환경(미리보기 패널)에서도 동작해야 한다.
   document.getElementById("interestTableWrap")?.addEventListener("scroll", () => {
     if (interestVirtual && interestModeActive()) renderInterestRowsWindow();
@@ -912,10 +913,10 @@ function initInterestWatchlists() {
     const button = document.getElementById("mobileFiltersToggle");
     setMobileFiltersExpanded(button.getAttribute("aria-expanded") !== "true");
   });
-  const savedTab = storageGet(sidebarStorage.activeTab);
-  activeSidebarTab = savedTab === "interest" ? "interest" : "accounts";
-  syncSidebarTabs();
+}
 
+// 사이드바 탭(계좌·관심목록·성과) 전환.
+function bindSidebarTabs() {
   document.querySelectorAll("[data-sidebar-tab]").forEach(btn => {
     btn.addEventListener("click", () => {
       if (btn.dataset.sidebarTab === "performance") {
@@ -947,7 +948,10 @@ function initInterestWatchlists() {
       }
     });
   });
+}
 
+// 새 그룹 추가.
+function bindInterestGroupForm() {
   document.getElementById("interestGroupForm")?.addEventListener("submit", event => {
     event.preventDefault();
     const input = document.getElementById("interestGroupName");
@@ -959,8 +963,10 @@ function initInterestWatchlists() {
     mutateInterestWatchlist(() => apiCreateInterestGroup(name), "그룹 추가 중...");
     input.value = "";
   });
+}
 
-  const interestGroupsElement = document.getElementById("interestGroups");
+// 그룹 순서 바꾸기 — 끌어 놓기와 위·아래 화살표.
+function bindInterestGroupReorder(interestGroupsElement) {
   interestGroupsElement?.addEventListener("dragstart", event => {
     const handle = event.target.closest("[data-interest-drag]");
     if (!handle || interestGroupOrderSaving) {
@@ -1017,7 +1023,10 @@ function initInterestWatchlists() {
     event.preventDefault();
     moveInterestGroup(Number(handle.dataset.interestDrag), event.key === "ArrowUp" ? -1 : 1);
   });
+}
 
+// 그룹 줄의 선택·이름 수정·삭제.
+function bindInterestGroupActions(interestGroupsElement) {
   interestGroupsElement?.addEventListener("click", event => {
     const select = event.target.closest("[data-interest-select]");
     if (select) {
@@ -1058,7 +1067,7 @@ function initInterestWatchlists() {
     }
   });
 
-  document.getElementById("interestGroups")?.addEventListener("submit", event => {
+  interestGroupsElement?.addEventListener("submit", event => {
     const form = event.target.closest("[data-interest-rename-form]");
     if (!form) return;
     event.preventDefault();
@@ -1071,7 +1080,10 @@ function initInterestWatchlists() {
     editingInterestGroupId = null;
     mutateInterestWatchlist(() => apiRenameInterestGroup(groupId, name), "이름 변경 중...");
   });
+}
 
+// 보고 있는 그룹에 종목 추가.
+function bindInterestItemForm() {
   document.getElementById("interestMainItemForm")?.addEventListener("submit", event => {
     event.preventDefault();
     const input = document.getElementById("interestMainTicker");
@@ -1092,7 +1104,10 @@ function initInterestWatchlists() {
     mutateInterestWatchlist(() => apiAddInterestItem(group.id, ticker), "종목 추가 중...", true);
     input.value = "";
   });
+}
 
+// 여러 종목 한꺼번에 추가 팝업.
+function bindInterestBulkModal() {
   document.getElementById("interestBulkOpen")?.addEventListener("click", openInterestBulkModal);
   document.getElementById("interestBulkClose")?.addEventListener("click", () => {
     document.getElementById("interestBulkModal")?.close();
@@ -1105,7 +1120,9 @@ function initInterestWatchlists() {
   });
   document.getElementById("interestBulkList")?.addEventListener("change", syncInterestBulkCount);
   document.getElementById("interestBulkApply")?.addEventListener("click", applyInterestBulkSelection);
+}
 
+function bindFavoriteStars() {
   // 별은 계좌·관심목록 행 어디에나 있으니 문서에서 한 번만 위임한다.
   document.addEventListener("click", event => {
     const star = event.target.closest?.("[data-favorite-ticker]");
@@ -1114,7 +1131,10 @@ function initInterestWatchlists() {
     event.stopPropagation();
     toggleFavorite(star.dataset.favoriteTicker);
   }, true);
+}
 
+// 표의 행 단추 — 수집 대상에서 제외(기타 그룹), 관심목록에서 삭제.
+function bindInterestRowActions() {
   document.getElementById("interestRows")?.addEventListener("click", event => {
     const unregister = event.target.closest("[data-interest-unregister]");
     if (unregister) {
@@ -1153,7 +1173,9 @@ function initInterestWatchlists() {
       return payload;
     }, "수집 대상에서 제외하는 중...", true);
   }
+}
 
+function bindInterestSortHeaders() {
   // 헤더는 표시 열이 바뀔 때 재생성된다. 상위 요소에서 한 번만 위임한다.
   document.getElementById("interestTableWrap").addEventListener("click", event => {
     const header = event.target.closest("[data-interest-sort-key]");
@@ -1168,7 +1190,24 @@ function initInterestWatchlists() {
     }
     renderInterestMainTable();
   });
+}
 
+function initInterestWatchlists() {
+  initInterestSectorFilter();
+  bindInterestTableScroll();
+  const savedTab = storageGet(sidebarStorage.activeTab);
+  activeSidebarTab = savedTab === "interest" ? "interest" : "accounts";
+  syncSidebarTabs();
+  bindSidebarTabs();
+  bindInterestGroupForm();
+  const interestGroupsElement = document.getElementById("interestGroups");
+  bindInterestGroupReorder(interestGroupsElement);
+  bindInterestGroupActions(interestGroupsElement);
+  bindInterestItemForm();
+  bindInterestBulkModal();
+  bindFavoriteStars();
+  bindInterestRowActions();
+  bindInterestSortHeaders();
   loadInterestWatchlists().catch(() => {});
 }
 

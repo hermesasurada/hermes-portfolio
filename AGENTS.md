@@ -130,6 +130,8 @@
 - Chart stat-board percentages use `changeDirection` classes (up red, down blue); no dedicated green/red colors (2026-11-11 user decision).
 - Dividend tab and calendar keep separate payments in the same month as separate rows (2026-11-11 user decision: special and regular dividends are shown separately). `consolidated_dividend_events` first removes copies of the same payment per ticker with `dedupe_dividend_event_rows`; within a month, rows from a source already present in a slot are a separate payment, rows from other sources join the slot with the closest amount, and estimates only fill the first slot. Do not go back to one row per (ticker, month).
 
+- Chart render functions are assembled from part functions (2026-12-27): `renderLineChart` / `renderCompareLineChart` / `renderPerformanceChart` merge what `priceChart*` / `compareChart*` / `performanceChart*` return into one `ctx` bundle and draw with `*Svg(ctx)`. A part reads every outside value from `ctx` (including spread uses like `...points`). When adding or splitting a part, run `tests/test_chart_render_smoke.js`: it renders all three charts end to end (line/candle, overlays, ranges, intervals) — the other chart tests stub the render functions and did not catch a missing value.
+
 `CLAUDE.md` contains historical repair details. Consult it only when working on those specific records; the stable rules above are authoritative for normal development.
 
 ## Distill company events (integration input, 2026-10-03)
