@@ -211,6 +211,42 @@ class ExitCodeTests(unittest.TestCase):
         self.assertEqual(self.run_main([], ["BTC"], []), 1)
 
 
+class CryptoAbortTests(unittest.TestCase):
+    """코인 시세가 연달아 연결에 실패하면 남은 종목은 묻지 않는다(2026-12-27 — 12-21 장애 때 실행 하나가 5분씩 묶였다)."""
+
+    def collect(self, tickers, answers):
+        asked = []
+
+        def fetch(ticker):
+            asked.append(ticker)
+            answer = answers[ticker]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(sc, "load_watch", return_value={"crypto": tickers}), \
+             mock.patch.object(sc, "fetch_crypto_krw", side_effect=fetch), mock.patch("builtins.print"):
+            fetched, errors = sc.collect_snapshots(["crypto"])
+        return asked, [item.ticker for item in fetched], errors
+
+    def price(self, ticker):
+        return sc.CollectedPrice(ticker, 1.0, "KRW", "upbit", "2026-12-21", [])
+
+    def test_two_failures_in_a_row_skip_the_rest(self):
+        down = urllib.error.URLError("timed out")
+        tickers = ["BTC", "DOGE", "ETH", "SOL", "XRP"]
+        asked, fetched, errors = self.collect(tickers, {ticker: down for ticker in tickers})
+        self.assertEqual(asked, ["BTC", "DOGE"])                # 셋째부터는 묻지 않는다
+        self.assertEqual((fetched, errors), ([], tickers))      # 묻지 않은 종목도 누락으로 남는다
+
+    def test_a_success_resets_the_count(self):
+        down = TimeoutError("timed out")
+        answers = {"BTC": down, "DOGE": self.price("DOGE"), "ETH": down, "SOL": None, "XRP": down}
+        asked, fetched, errors = self.collect(list(answers), answers)
+        self.assertEqual(asked, ["BTC", "DOGE", "ETH", "SOL", "XRP"])   # 연달아 두 번이 아니면 끝까지 묻는다
+        self.assertEqual((fetched, errors), (["DOGE"], ["BTC", "ETH", "SOL", "XRP"]))
+
+
 class HealthcheckMissTests(unittest.TestCase):
     def setUp(self):
         with connect() as conn:

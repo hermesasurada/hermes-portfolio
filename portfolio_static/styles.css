@@ -3074,7 +3074,9 @@ tr:hover .fav-star,
 .cstat-row {
   min-height: 31px;
   display: grid;
-  grid-template-columns: 108px minmax(0, 1fr);
+  /* 이름 칸 = 가장 긴 이름('10년 추세 수익률'·'10년 추세 이탈폭' 87px) + 좌우 여백 22px + 경계선 1px.
+     108px에서는 두 이름이 2px 잘렸다(2026-12-27) */
+  grid-template-columns: 112px minmax(0, 1fr);
   align-items: center;
   gap: 0;
   padding: 0;
@@ -3206,6 +3208,10 @@ tr:hover .fav-star,
 .cstat-compare-remove:focus-visible {
   background: color-mix(in srgb, var(--muted) 10%, transparent);
   color: var(--ink);
+}
+/* 터치 화면에는 hover가 없어 숨겨 둔 ×를 찾을 수 없다 — 늘 보이게(이름 옆 자리는 이미 비워 두었다). 2026-12-27 */
+@media (hover: none) {
+  .cstat-compare-remove { opacity: .72; transform: none; }
 }
 .cstat-compare-ticker span {   /* 종목명(긴 ETF명은 말줄임, 전체는 title) */
   overflow: hidden;
@@ -7154,6 +7160,22 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 
 /* 종목 검색 대화상자 안의 새 종목 등록 영역 */
 .ticker-search-add { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+/* 회사명으로 찾은 후보(2026-12-27) — 검색 결과 줄(.ticker-search-result)에 거래소·종류 줄을 하나 더 둔다. 같은 회사가 거래소만
+   다르게 여럿 나오므로(AZN·AZN.L·AZN.ST) 거래소가 이름 뒤에서 말줄임으로 잘리면 고를 수 없다(375px 실측).
+   후보는 많아야 여섯(46px × 6 + 틈)이라 다 보이고, 낮은 화면에서만 안에서 스크롤한다. */
+.watch-candidates { display: grid; gap: 2px; max-height: min(288px, 40vh); overflow-y: auto; }
+.watch-candidates .ticker-search-result { row-gap: 1px; }
+.watch-candidates .ticker-search-result strong { grid-row: span 2; }
+.watch-candidates .ticker-search-result small {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ── 종목 유형·통화(2026-11-05 사용자 지시): 통화는 어디서나, 종목 유형은 PC에서 한 번에 고르고 모바일 종목 유형은 줄 폭 때문에 순환 버튼을 둔다 ── */
 :is(.interest-asset-segments, .currency-segments) { height: 30px; }
@@ -7373,12 +7395,14 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 @media (max-width: 980px) {
   :is(.hero-summary-dot, .chart-back-btn, .chart-interest-open, .chart-name-edit-btn, .chart-identity .fav-star,
       .chart-tags .tag-chip, .chart-tag-edit, .chart-head-toggle, .chart-range-btn, .consensus-report-link,
-      .controls .ghost-btn, .controls .header-icon-btn, .controls .cycle-toggle-btn, .controls .theme-btn) {
+      .controls .ghost-btn, .controls .header-icon-btn, .controls .cycle-toggle-btn, .controls .theme-btn,
+      .visible-rows-auto, .sector-filter-btn, .tx-memo-btn) {
     position: relative;
   }
   :is(.hero-summary-dot, .chart-back-btn, .chart-interest-open, .chart-name-edit-btn, .chart-identity .fav-star,
       .chart-tags .tag-chip, .chart-tag-edit, .chart-head-toggle, .chart-range-btn, .consensus-report-link,
-      .controls .ghost-btn, .controls .header-icon-btn, .controls .cycle-toggle-btn, .controls .theme-btn)::before {
+      .controls .ghost-btn, .controls .header-icon-btn, .controls .cycle-toggle-btn, .controls .theme-btn,
+      .visible-rows-auto, .sector-filter-btn, .tx-memo-btn)::before {
     content: "";
     position: absolute;
     inset: var(--hit-y, 0px) var(--hit-x, 0px);
@@ -7391,6 +7415,17 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
   .chart-tag-edit { --hit-y: -12px; --hit-x: -2px; }                           /* 18 → 42 */
   .chart-head-toggle, .chart-range-btn { --hit-y: -5px; --hit-x: -1px; }       /* 26 → 36 (두 줄 사이 틈 10px) */
   .consensus-report-link { --hit-y: -11px; --hit-x: -4px; }                    /* 22 → 44 */
+  /* 2026-12-27 추가분 — 375px 실측 17~22px이던 것들 */
+  .visible-rows-auto { --hit-y: -5px; --hit-x: -2px; }                         /* 20 → 28 (칩 안쪽 높이 전체) */
+  .sector-filter-btn { --hit-y: -4px; --hit-x: -2px; }                         /* 22 → 28 (섹터·태그 칩 안쪽 높이 전체) */
+  .tx-memo-btn { --hit-y: -11px; --hit-x: -5px; }                              /* 18×18 → 28×40 (행 높이 전체) */
+  /* 삭제 ×는 이미 절대배치라 ::before만 붙인다. 비교 표 머리 칸(118×39)의 오른쪽 위 모서리부터 칸 높이 전체,
+     범례 칩(높이 30)의 오른쪽 끝부터 칩 높이 전체 — 둘 다 칸·칩 안에서만 넓어져 이웃과 겹치지 않는다. */
+  .cstat-compare-remove::before { content: ""; position: absolute; inset: -5px -5px -16px -6px; }             /* 18×18 → 29×39 */
+  .perf-legend-item .legend-remove::before { content: ""; position: absolute; inset: -8px -3px -8px -8px; }   /* 22×15 → 33×31 */
+  /* 도구 줄의 입력 칸·선택 상자는 테두리·바탕이 없고 보이는 상자는 바깥 칩(높이 30)이다 — 칩 안쪽 높이를 다 채워도 모양은 같고
+     눌리는 높이만 20 → 28이 된다. 포커스 테두리는 예전처럼 칩 높이 안에 들어오게 안쪽으로 그린다. */
+  .currency-filter-control :is(input, select) { align-self: stretch; height: auto; outline-offset: -2px; }
   /* 개별종목 툴바는 가로 스크롤 상자라 위아래로 나온 터치 영역이 잘린다 — 안쪽 여백을 주고 같은 만큼 바깥 여백을 빼 자리는 그대로 둔다. */
   .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden)) { padding-block: 6px; margin-block: -6px; }
 }

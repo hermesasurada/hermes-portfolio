@@ -188,6 +188,47 @@ def lookup_yahoo_ticker(ticker: str) -> dict | None:
     }
 
 
+# 회사명으로 찾기(2026-12-27): 티커로 못 찾은 입력('AstraZeneca')을 야후 검색에 넣어 후보를 보여 준다.
+YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+SEARCH_QUOTE_TYPES = {"EQUITY": "주식", "ETF": "ETF"}
+SEARCH_LIMIT = 6
+
+
+def search_ticker_candidates(query: str) -> list[dict]:
+    """회사명 → 종목 후보 [{ticker, name, exchange, type}]. 주식·ETF만, 최대 SEARCH_LIMIT개.
+    검색이 실패하면 빈 목록이다 — 후보가 없으면 호출한 쪽이 원래의 '찾지 못했습니다'를 그대로 낸다."""
+    text = str(query or "").strip()
+    if not text:
+        return []
+    url = f"{YAHOO_SEARCH_URL}?q={quote(text)}&quotesCount=10&newsCount=0&listsCount=0"
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=6) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"[ticker_lookup] yahoo search failed for {text!r}: {exc}")
+        return []
+    candidates: list[dict] = []
+    seen: set[str] = set()
+    for item in (payload.get("quotes") or []) if isinstance(payload, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol") or "").strip().upper()
+        kind = SEARCH_QUOTE_TYPES.get(str(item.get("quoteType") or "").upper())
+        if not symbol or symbol in seen or not kind:
+            continue
+        seen.add(symbol)
+        candidates.append({
+            "ticker": symbol,
+            "name": str(item.get("longname") or item.get("shortname") or symbol),
+            "exchange": str(item.get("exchDisp") or item.get("exchange") or ""),
+            "type": kind,
+        })
+        if len(candidates) >= SEARCH_LIMIT:
+            break
+    return candidates
+
+
 def lookup_ticker(value: str) -> dict:
     raw_value = str(value or "").strip()
     ticker = normalize_lookup_ticker(value)
@@ -218,7 +259,14 @@ def lookup_ticker(value: str) -> dict:
             "category": category,
             "region": row["region"] or ticker_region(row["ticker"], category),
         }
-    found = (lookup_korean_ticker(ticker) or lookup_krx_listing(ticker)) if ticker.endswith((".KS", ".KQ")) else lookup_yahoo_ticker(ticker)
+    if ticker.endswith((".KS", ".KQ")):
+        found = lookup_korean_ticker(ticker) or lookup_krx_listing(ticker)
+    elif re.fullmatch(r"[A-Z]{6,}", ticker):
+        # 여섯 글자가 넘는 영문은 티커가 아니라 회사명이다('ASTRAZENECA') — 야후에 종목으로 묻지 않는다
+        # (없는 종목 조회는 느리고 오류 기록만 남긴다). 호출한 쪽이 이름 검색으로 넘긴다.
+        found = None
+    else:
+        found = lookup_yahoo_ticker(ticker)
     if not found:
         raise ValueError(f"{ticker} 종목명을 찾지 못했습니다.")
     return found

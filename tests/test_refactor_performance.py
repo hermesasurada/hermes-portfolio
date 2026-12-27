@@ -75,6 +75,10 @@ def test_schedule_is_read_only_and_collector_preserves_earnings_history():
         before = conn.total_changes
         payload = schedule.load_schedule()
         assert [row["earnings_date"] for row in payload["earnings"]] == ["2026-06-10", "2026-09-10"]
+        # 종목 정보는 tickers에 한 번만 싣고 행에는 티커만 둔다(2026-12-27)
+        assert payload["earnings"][0] == {"ticker": "MSFT", "earnings_date": "2026-06-10", "source": payload["earnings"][0]["source"]}
+        assert set(payload["tickers"]) == {"MSFT"}
+        assert payload["tickers"]["MSFT"]["name"] == "Microsoft" and payload["tickers"]["MSFT"]["owned"] is True
         assert conn.total_changes == before and not conn.in_transaction
     finally:
         price_store.connect, schedule.connect, schedule.today_kst = originals

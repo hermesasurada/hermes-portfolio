@@ -1467,7 +1467,13 @@ document.fonts?.addEventListener("loadingdone", () => {
 
 // rows를 주면 DOM 대신 행 데이터(name·ticker) 전체로 잰다 — 관심목록은 보이는 행만 DOM에 있어서
 // DOM으로 재면 스크롤할 때마다 폭이 흔들린다. 글꼴은 그려진 첫 요소에서 한 번 읽는다.
-function syncTickerNameColumnWidth(table, { min = 108, max = 180, rows = null } = {}) {
+// 계좌 표는 보유 종목이 수십 개라 가장 긴 이름('KODEX 테슬라커버드콜채권혼합액티브' 188px)까지 다 보이게 한다(2026-12-27 —
+// 180에서는 세 종목이 4~20px 잘렸다). 관심목록은 종목이 수백 개라 180에서 말줄임 그대로.
+function tickerNameMaxWidth(table) {
+  return table?.closest?.("#detailTableWrap") ? 204 : 180;
+}
+
+function syncTickerNameColumnWidth(table, { min = 108, max = tickerNameMaxWidth(table), rows = null } = {}) {
   if (!table) return min;
   if (window.matchMedia?.("(max-width: 980px)").matches) {
     min = Math.min(min, 96);

@@ -111,6 +111,22 @@ console.log('Design controls: always-on watchlist editing, mobile expansion, act
   const narrow = h.mediaBlocks(css, '(max-width: 980px)').map(block => block.text).join('\n');
   assert.match(narrow, /::before \{\s*content: "";\s*position: absolute;\s*inset: var\(--hit-y, 0px\) var\(--hit-x, 0px\);/);
   assert.match(narrow, /\.chart-head-toggle, \.chart-range-btn \{ --hit-y: -5px; --hit-x: -1px; \}/);
+  // 2026-12-27 추가분: 375px 실측 17~22px이던 도구 줄 칸·삭제 ×·메모 버튼. 보이는 크기는 그대로다.
+  assert.match(narrow, /\.visible-rows-auto, \.sector-filter-btn, \.tx-memo-btn\)::before \{/);
+  assert.match(narrow, /\.tx-memo-btn \{ --hit-y: -11px; --hit-x: -5px; \}/);
+  assert.match(narrow, /\.cstat-compare-remove::before \{ content: ""; position: absolute; inset: -5px -5px -16px -6px; \}/);
+  assert.match(narrow, /\.perf-legend-item \.legend-remove::before \{ content: ""; position: absolute; inset: -8px -3px -8px -8px; \}/);
+  // 입력 칸·선택 상자는 바깥 칩 높이를 채운다(테두리·바탕이 없어 모양은 같다)
+  assert.match(narrow, /\.currency-filter-control :is\(input, select\) \{ align-self: stretch; height: auto; outline-offset: -2px; \}/);
+  for (const selector of ['.currency-filter-control select', '.name-filter-control input', '.visible-rows-control input']) {
+    const start = css.indexOf(`\n${selector} {`);
+    const rule = css.slice(start, css.indexOf('}', start));
+    assert.ok(start >= 0, selector);
+    assert.match(rule, /border: 0;/, `${selector}는 테두리가 없어야 높이를 채워도 모양이 같다`);
+    assert.match(rule, /background: transparent;/, selector);
+  }
+  // 터치 화면에는 hover가 없다 — 숨겨 둔 비교 삭제 ×를 늘 보이게
+  assert.ok(h.mediaBlocks(css, '(hover: none)').some(block => /\.cstat-compare-remove \{ opacity: \.72; transform: none; \}/.test(block.text)));
   // 태그 칩은 글자만 말줄임(칩이 넘침을 자르면 터치 영역도 잘린다).
   assert.match(css, /\.chart-tags \.tag-chip \{ overflow: visible; \}/);
   assert.match(h.readStatic('app-ticker-tags.js'), /class="tag-chip chart-tag"[^>]*><span>#\$\{esc\(tag\)\}<\/span><\/button>/);

@@ -48,6 +48,7 @@ let performanceIndexes = { SP500: true, NIKKEI225: true, NASDAQ: true, KOSPI: tr
 let performanceFixedFx = true;
 let mobileAccountsCollapsed = true;
 let watchLookupResult = null;
+let watchCandidates = [];   // 회사명으로 찾은 후보(티커로 못 찾았을 때)
 let watchPending = [];
 let transactionRows = [];
 let transactionPage = 1;

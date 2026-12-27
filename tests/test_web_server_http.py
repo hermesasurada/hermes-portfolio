@@ -117,6 +117,15 @@ class HttpBoundaryTests(unittest.TestCase):
         self.assertNotEqual(gz_headers["ETag"], headers["ETag"])
         self.assertLess(len(gz_body), len(body))
 
+    def test_favicon_is_served_at_the_conventional_address(self):
+        """주소만 보고 묻는 /favicon.ico에도 아이콘을 준다(2026-12-27 — 그 전엔 404). 화면은 같은 파일을 <link rel="icon">으로 쓴다."""
+        status, headers, body = self.request("GET", "/favicon.ico")
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml"))
+        self.assertIn(b"<svg", body)
+        self.assertIn("max-age=86400", headers["Cache-Control"])
+        index = (server.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">', index)
+
     def test_static_and_logo_stay_inside_their_directories(self):
         self.assertEqual(self.request("GET", "/static/../portfolio_web_server.py")[0], 404)
         self.assertEqual(self.request("GET", "/static/..")[0], 404)
@@ -183,8 +192,28 @@ class HttpBoundaryTests(unittest.TestCase):
         self.assertEqual(status, 400)
         rebuild.assert_not_called()
 
+    def test_lookup_offers_name_candidates_when_the_ticker_is_unknown(self):
+        """회사명으로 찾기(2026-12-27): 티커로 못 찾으면 후보를 200으로 준다. 빈 입력은 검색하지 않고 400."""
+        found = [{"ticker": "AZN", "name": "AstraZeneca PLC", "exchange": "NYSE", "type": "주식"},
+                 {"ticker": "AZN.L", "name": "ASTRAZENECA PLC", "exchange": "London", "type": "주식"}]
+        with mock.patch.object(server, "lookup_ticker", side_effect=ValueError("ASTRAZENECA 종목명을 찾지 못했습니다.")), \
+             mock.patch.object(server, "search_ticker_candidates", return_value=found) as search, \
+             mock.patch.object(server, "is_registered_ticker", side_effect=lambda ticker: ticker == "AZN"):
+            status, _, body = self.request("GET", "/api/watchlist/lookup?q=AstraZeneca")
+            payload = json.loads(body)
+            self.assertEqual(status, 200)
+            self.assertIsNone(payload["ticker"])
+            self.assertEqual([(c["ticker"], c["registered"]) for c in payload["candidates"]], [("AZN", True), ("AZN.L", False)])
+            self.assertEqual(payload["message"], "ASTRAZENECA 종목명을 찾지 못했습니다.")
+            search.assert_called_once_with("AstraZeneca")
+            search.reset_mock()
+            status, _, body = self.request("GET", "/api/watchlist/lookup?q=")
+            self.assertEqual(status, 400)
+            search.assert_not_called()
+
     def test_value_error_is_400_and_unexpected_error_is_500(self):
-        with mock.patch.object(server, "lookup_ticker", side_effect=ValueError("종목을 찾지 못했습니다.")):
+        with mock.patch.object(server, "lookup_ticker", side_effect=ValueError("종목을 찾지 못했습니다.")), \
+             mock.patch.object(server, "search_ticker_candidates", return_value=[]):
             status, _, body = self.request("GET", "/api/watchlist/lookup?q=zzz")
         self.assertEqual((status, json.loads(body)["error"]), (400, "종목을 찾지 못했습니다."))
         with mock.patch.object(server, "lookup_ticker", side_effect=RuntimeError("boom")), \

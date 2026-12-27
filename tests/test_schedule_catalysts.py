@@ -18,7 +18,12 @@ class ScheduleCatalystTests(unittest.TestCase):
     def rows(self, events):
         data = {"companies": {"ANT": {"events": events}}}
         with mock.patch.object(company_events, "_cache", return_value=data):
-            return schedule._catalysts(META, set(), date(2026, 11, 1), date(2026, 12, 31), lambda *a: None)
+            return schedule._catalysts(META, date(2026, 11, 1), date(2026, 12, 31))
+
+    def test_rows_carry_only_the_ticker(self):
+        """종목 정보(이름·시총·로고)는 응답의 tickers에 한 번만 싣는다(2026-12-27) — 행에는 티커만."""
+        rows = self.rows([ev("연산 계약 개시", "2026-11-30", importance="중")])
+        self.assertEqual(rows, [{"date": "2026-11-30", "ticker": "ANT", "title": "연산 계약 개시", "importance": "중"}])
 
     def test_resolved_catalyst_is_excluded(self):
         rows = self.rows([

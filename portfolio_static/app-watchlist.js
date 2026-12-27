@@ -30,12 +30,47 @@ function syncWatchPanel() {
   const query = document.getElementById("tickerSearchInput")?.value.trim();
   const status = document.getElementById("watchStatus")?.textContent;
   document.getElementById("watchPanel")?.classList
-    .toggle("hidden", !(query || status || watchLookupResult || watchPending.length));
+    .toggle("hidden", !(query || status || watchLookupResult || watchCandidates.length || watchPending.length));
 }
 
 function resetWatchLookup() {
   setWatchStatus("");
   renderWatchLookup(null);
+  renderWatchCandidates([]);
+}
+
+// 회사명으로 찾기(2026-12-27): 티커로 못 찾으면 서버가 이름이 비슷한 종목 후보를 준다 — 고르면 그 티커로 다시 조회한다.
+function renderWatchCandidates(candidates = []) {
+  watchCandidates = candidates || [];
+  const box = document.getElementById("watchCandidates");
+  if (!box) return;
+  box.classList.toggle("hidden", !watchCandidates.length);
+  box.innerHTML = watchCandidates.map((item, index) => `
+    <button class="ticker-search-result" type="button" data-watch-candidate="${index}">
+      <strong>${esc(item.ticker)}</strong>
+      <span>${esc(item.name)}</span>
+      <small>${esc([item.exchange, item.type, item.registered ? "등록됨" : ""].filter(Boolean).join(" · "))}</small>
+    </button>`).join("");
+  syncWatchPanel();
+}
+
+async function lookupWatchTicker(query) {
+  setWatchStatus("검색 중...");
+  renderWatchCandidates([]);
+  try {
+    const payload = await apiLookupTicker(query);
+    if (!payload.ticker && payload.candidates?.length) {
+      renderWatchLookup(null);
+      renderWatchCandidates(payload.candidates);
+      setWatchStatus(`'${query}' 티커는 없습니다. 이름이 비슷한 종목 ${payload.candidates.length}개 — 고르면 조회합니다.`);
+      return;
+    }
+    renderWatchLookup(payload.ticker);
+    setWatchStatus(payload.ticker?.registered ? "이미 관리종목에 등록된 종목입니다." : "");
+  } catch (err) {
+    renderWatchLookup(null);
+    setWatchStatus(err.message || String(err), true);
+  }
 }
 
 function updateWatchHint() {
@@ -77,18 +112,14 @@ function renderWatchLookup(item = null) {
 
 function initWatchlistControls() {
   const input = document.getElementById("tickerSearchInput");
-  document.getElementById("watchLookup").addEventListener("click", async () => {
+  document.getElementById("watchLookup").addEventListener("click", () => {
     const query = input.value.trim();
-    if (!query) return;
-    setWatchStatus("검색 중...");
-    try {
-      const payload = await apiLookupTicker(query);
-      renderWatchLookup(payload.ticker);
-      setWatchStatus(payload.ticker?.registered ? "이미 관리종목에 등록된 종목입니다." : "");
-    } catch (err) {
-      renderWatchLookup(null);
-      setWatchStatus(err.message || String(err), true);
-    }
+    if (query) lookupWatchTicker(query);
+  });
+  document.getElementById("watchCandidates")?.addEventListener("click", event => {
+    const button = event.target.closest("[data-watch-candidate]");
+    const item = button ? watchCandidates[Number(button.dataset.watchCandidate)] : null;
+    if (item) lookupWatchTicker(item.ticker);
   });
   document.getElementById("watchAdd").addEventListener("click", () => {
     if (!watchLookupResult) return;
@@ -99,6 +130,7 @@ function initWatchlistControls() {
     input.value = "";
     renderTickerSearchResults("");
     renderWatchLookup(null);
+    renderWatchCandidates([]);
   });
   document.getElementById("watchApply").addEventListener("click", async () => {
     if (!watchPending.length) return;

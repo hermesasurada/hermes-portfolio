@@ -35,6 +35,9 @@ TRANSIENT_BACKOFF_FIRST_SECONDS = 30
 TRANSIENT_BACKOFF_MAX_SECONDS = 5 * 60
 # 한 실행에서 묶음이 연달아 이만큼 실패하면 네트워크 장애로 보고 남은 묶음은 묻지 않는다(묶음마다 8초 타임아웃).
 YAHOO_CHUNK_ABORT_AFTER = 2
+# 코인 시세도 연달아 이만큼 연결에 실패하면 남은 종목은 묻지 않는다. 2026-12-21 새벽 외부 연결이 끊겼을 때 다섯 종목을
+# 차례로 기다리느라 실행 하나가 5분씩 걸렸고(그동안 매분 실행은 잠금에 걸려 건너뜀), 55분 동안 12번 연속 그랬다.
+CRYPTO_ABORT_AFTER = 2
 SOURCE_MISS_KEEP_DAYS = 14
 # 이번 실행에서 통째로 또는 일부 묶음이 실패한 소스. collect_snapshots가 비우고, collect_quotes가 종료 코드에 쓴다.
 _SOURCE_FAILURES: list[str] = []
@@ -533,13 +536,22 @@ def collect_snapshots(categories: list[str], tickers: list[str] | None = None) -
     fetched.extend(naver_rows)
     errors.extend(naver_errors)
 
-    for ticker in watch.get("crypto", []):
+    crypto_tickers = watch.get("crypto", [])
+    failed_in_row = 0
+    for index, ticker in enumerate(crypto_tickers):
+        if failed_in_row >= CRYPTO_ABORT_AFTER:
+            skipped = crypto_tickers[index:]
+            print(f"  x crypto: {failed_in_row} failures in a row, skipped {len(skipped)} tickers this run")
+            errors.extend(skipped)
+            break
         try:
             crypto = fetch_crypto_krw(ticker)
         except (urllib.error.URLError, TimeoutError) as exc:
             print(f"  x {ticker}: {exc}")
             errors.append(ticker)
+            failed_in_row += 1
         else:
+            failed_in_row = 0
             if crypto:
                 fetched.append(crypto)
             else:

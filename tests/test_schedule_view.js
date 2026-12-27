@@ -13,14 +13,28 @@ assert.equal(run('scheduleMarket("BMW.DE")'), 'other');
 
 const payload = {
   today: '2026-11-08', start: '2025-11-01', end: '2027-11-30',
-  earnings: [{ ticker: 'MU', name: 'Micron', kind: 'stock', earnings_date: '2026-11-20', owned: true }],
-  dividends: [{ ticker: '005930.KS', name: '삼성전자', kind: 'stock', base_date: '2026-11-10', base_kind: 'record',
+  // 종목 정보는 tickers에 한 번만 오고 행에는 티커만 있다(2026-12-27)
+  tickers: {
+    MU: { name: 'Micron', kind: 'stock', owned: true, market_cap: 100, market_cap_currency: 'USD', logo: { text: 'MU' } },
+    '005930.KS': { name: '삼성전자', kind: 'stock', owned: false },
+    SCHD: { name: 'Schwab', kind: 'etf', owned: false },
+    '6857.T': { name: 'Advantest', kind: 'stock', owned: false },
+  },
+  earnings: [{ ticker: 'MU', earnings_date: '2026-11-20' }],
+  dividends: [{ ticker: '005930.KS', base_date: '2026-11-10', base_kind: 'record',
                 pay_date: '2026-11-25', date: '2026-11-25', amount: 361, currency: 'KRW', base_estimated: false, estimated: true },
-              { ticker: 'SCHD', name: 'Schwab', kind: 'etf', base_date: '2026-11-03', base_kind: 'ex', pay_date: null, date: null, amount: null }],
-  catalysts: [{ ticker: '6857.T', name: 'Advantest', kind: 'stock', date: '2026-11-20', title: '<b>테스터</b> 수주' }],
+              { ticker: 'SCHD', base_date: '2026-11-03', base_kind: 'ex', pay_date: null, date: null, amount: null }],
+  catalysts: [{ ticker: '6857.T', date: '2026-11-20', title: '<b>테스터</b> 수주' }],
 };
 ctx.__payload = payload;
+run('data = { fx: { USD: 1400 } }');   // 시총을 달러로 바꿀 때 읽는 환율
 const events = run('normalizedScheduleEvents(__payload)');
+// 행의 티커로 종목 정보를 찾아 붙인다 — 이름·종류·보유·로고, 시총은 달러 환산
+const micron = events.find(e => e.ticker === 'MU');
+assert.deepEqual([micron.name, micron.kind, micron.owned, micron.logo.text, micron.marketCapUsd], ['Micron', 'stock', true, 'MU', 100]);
+assert.equal(events.find(e => e.ticker === 'SCHD').kind, 'etf');
+// tickers에 없는 종목은 티커를 이름으로 쓰고 깨지지 않는다
+assert.equal(run('normalizedScheduleEvents({ earnings: [{ ticker: "ZZZ", earnings_date: "2026-11-20" }] })[0].name'), 'ZZZ');
 assert.equal(events.map(e => `${e.date}:${e.type}`).join(','),
   '2026-11-03:dividend_base,2026-11-10:dividend_base,2026-11-20:earnings,2026-11-20:catalyst,2026-11-25:dividend_pay');
 assert.equal(events[0].past, true);

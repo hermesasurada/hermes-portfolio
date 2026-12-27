@@ -32,11 +32,12 @@ assert.equal(run('eventImportancePasses({}, false)'), true);
 // ── 일정 팝업: 촉매·공통만 거르고 실적·배당은 그대로 ──
 ctx.__payload = {
   today: '2026-12-13', start: '2026-01-01', end: '2027-12-31',
-  earnings: [{ ticker: 'MU', name: 'Micron', kind: 'stock', earnings_date: '2026-12-17' }],
+  tickers: { MU: { name: 'Micron', kind: 'stock' }, NVDA: { name: 'NVIDIA', kind: 'stock' }, AMD: { name: 'AMD', kind: 'stock' }, TSM: { name: 'TSMC', kind: 'stock' } },
+  earnings: [{ ticker: 'MU', earnings_date: '2026-12-17' }],
   catalysts: [
-    { ticker: 'NVDA', name: 'NVIDIA', kind: 'stock', date: '2026-12-15', title: '상 촉매', importance: '상' },
-    { ticker: 'AMD', name: 'AMD', kind: 'stock', date: '2026-12-16', title: '하 촉매', importance: '하' },
-    { ticker: 'TSM', name: 'TSMC', kind: 'stock', date: '2026-12-18', title: '등급 없음', importance: null },
+    { ticker: 'NVDA', date: '2026-12-15', title: '상 촉매', importance: '상' },
+    { ticker: 'AMD', date: '2026-12-16', title: '하 촉매', importance: '하' },
+    { ticker: 'TSM', date: '2026-12-18', title: '등급 없음', importance: null },
   ],
   general: [{ date: '2026-12-16', title: 'FOMC', cluster: '연준', importance: '상' }],
 };

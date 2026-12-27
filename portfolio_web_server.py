@@ -61,7 +61,7 @@ from portfolio_core.portfolio import load_portfolio as load_portfolio_data
 from portfolio_core.stats import empty_quote_stats, load_quote_stats, load_stats
 from portfolio_core.tickers import asset_class, kr_ticker_code
 from portfolio_core.transactions import add_transaction, delete_transaction, load_transactions, update_transaction, update_transaction_memo
-from portfolio_core.ticker_lookup import is_registered_ticker, lookup_ticker
+from portfolio_core.ticker_lookup import is_registered_ticker, lookup_ticker, search_ticker_candidates
 from portfolio_core.ticker_metadata import update_ticker_display_name
 from portfolio_core.ticker_tags import load_tags_payload, set_ticker_tags
 from portfolio_core.watchlist import add_watchlist_async, unregister_collected_ticker
@@ -237,6 +237,7 @@ def gzip_response_body(body: bytes, content_type: str, accept_encoding: str | No
 
 STATIC_DIR = Path(__file__).with_name("portfolio_static")
 INDEX_HTML = STATIC_DIR / "index.html"
+FAVICON = STATIC_DIR / "favicon.svg"
 
 
 # /api/chart?lite=1에서 빼는 큰 키. 나머지 시세 필드 모양은 일반 응답과 같다.
@@ -351,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             status_code = 0
         if status_code >= 400:
             return True
-        if self.path.startswith(("/static/", "/logos/")):
+        if self.path.startswith(("/static/", "/logos/")) or self.path == "/favicon.ico":
             return self.request_elapsed() >= 1.0
         if self.path == "/" and self.command == "GET":
             return self.request_elapsed() >= 1.0   # 포털 상태 점검이 1분마다 치는 첫 화면 — 느릴 때만
@@ -648,7 +649,19 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def api_watchlist_lookup(self, query: dict[str, list[str]]) -> dict:
-        found = lookup_ticker(query_first(query, "q", ""))
+        """새 종목 찾기. 티커(또는 등록된 이름)로 찾으면 {ticker: {...}}.
+        못 찾으면 회사명으로 후보를 찾아 {ticker: None, candidates: [...]}를 준다(2026-12-27) — 화면이 후보를 보여 주고
+        고른 티커로 다시 묻는다. 후보도 없으면 예전처럼 400."""
+        text = query_first(query, "q", "")
+        try:
+            found = lookup_ticker(text)
+        except ValueError as exc:
+            candidates = search_ticker_candidates(text) if str(text or "").strip() else []
+            if not candidates:
+                raise
+            for candidate in candidates:
+                candidate["registered"] = is_registered_ticker(candidate["ticker"])
+            return {"ticker": None, "candidates": candidates, "message": str(exc)}
         found["registered"] = is_registered_ticker(found.get("ticker", ""))
         return {"ticker": found}
 
@@ -801,6 +814,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(self.GET_ROUTES[path](self, parse_qs(parsed.query)))
             elif path in {"/", "/index.html"}:
                 self.send_file(INDEX_HTML, "text/html; charset=utf-8")
+            elif path == "/favicon.ico":
+                # 브라우저·다른 서비스가 주소만 보고 묻는다(12-10~12-26 404 126회). 화면은 <link rel="icon">으로 같은 파일을 쓴다.
+                self.send_file(FAVICON, "image/svg+xml", cache_control="public, max-age=86400")
             else:
                 self.send_not_found()
 

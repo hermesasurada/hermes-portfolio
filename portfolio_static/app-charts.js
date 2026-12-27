@@ -527,6 +527,11 @@ function renderPerformanceChart(payload) {
   performanceRenderedSeries = series;
   syncPerformanceLegendHost(renderPerformanceLegend(series));
   syncPerformanceReturnSummary();
+  // 범례 줄에 함께 놓이는 조작 묶음(기간·단위·표시)도 높이를 재기 전에 채운다. 비어 있을 때 재면 범례가 한 줄로 잡히는데
+  // 채운 뒤에는 두 줄로 넘어가, 화면을 연 첫 그림만 38px 높게 그려졌다(1440×900에서 339 → 다시 그리면 324, 2026-12-27).
+  renderChartRangeControls();
+  if (typeof syncChartIntervalControl === "function") syncChartIntervalControl();   // 기간에 따라 일/주 표시가 바뀐다
+  if (typeof syncChartDisplayControls === "function") syncChartDisplayControls(true);   // '부드럽게' 글자
   Object.assign(ctx, performanceChartLayout(ctx));
   const portfolio = series[0];
   document.getElementById("chartMeta").textContent = "";
@@ -535,10 +540,7 @@ function renderPerformanceChart(payload) {
   const { minTime, maxTime, width, height, pad, plotW, plotH, xForTime, yFor } = ctx;
   syncPerformanceReturnSummary();
   syncPerformanceReturnModeControl(portfolio.points);
-  if (typeof syncChartIntervalControl === "function") syncChartIntervalControl();   // 기간에 따라 일/주 표시가 바뀐다
-  if (typeof syncChartDisplayControls === "function") syncChartDisplayControls(true);   // '부드럽게' 글자
   performanceRenderedBox = { width: document.getElementById("chartView")?.clientWidth || 0, height: window.innerHeight || 0 };
-  renderChartRangeControls();
   bindPerformanceHover(series, { width, height, pad, plotW, plotH, minTime, maxTime, xForTime, yFor });
   bindPerformanceChartControls();
 }

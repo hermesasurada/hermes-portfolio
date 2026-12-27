@@ -64,8 +64,8 @@ function scheduleMarket(ticker) {
   return symbol.includes(".") ? "other" : "us";
 }
 
-function scheduleMarketCapUsd(row) {
-  const marketCapUsd = toUsd(row.market_cap, row.market_cap_currency || row.currency);
+function scheduleMarketCapUsd(info) {
+  const marketCapUsd = toUsd(info.market_cap, info.market_cap_currency);
   return marketCapUsd != null && Number.isFinite(Number(marketCapUsd)) ? Number(marketCapUsd) : null;
 }
 
@@ -85,15 +85,20 @@ function compareScheduleEvents(a, b) {
 function normalizedScheduleEvents(payload = schedulePayload) {
   if (!payload) return [];
   const today = String(payload.today || todayLocal()).slice(0, 10);
-  const base = row => ({
-    ticker: row.ticker,
-    name: row.name,
-    kind: row.kind === "etf" ? "etf" : "stock",
-    market: scheduleMarket(row.ticker),
-    owned: Boolean(row.owned),
-    logo: row.logo,
-    marketCapUsd: scheduleMarketCapUsd(row),
-  });
+  // 종목 정보(이름·종류·시총·보유·로고)는 응답의 tickers에 한 번만 온다(2026-12-27) — 행의 ticker로 찾아 붙인다.
+  const tickers = payload.tickers || {};
+  const base = row => {
+    const info = tickers[row.ticker] || {};
+    return {
+      ticker: row.ticker,
+      name: info.name || row.ticker,
+      kind: info.kind === "etf" ? "etf" : "stock",
+      market: scheduleMarket(row.ticker),
+      owned: Boolean(info.owned),
+      logo: info.logo,
+      marketCapUsd: scheduleMarketCapUsd(info),
+    };
+  };
   const events = [];
   for (const row of payload.earnings || []) {
     events.push({ ...base(row), type: "earnings", date: String(row.earnings_date || "").slice(0, 10), estimated: false });

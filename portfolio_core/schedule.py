@@ -111,7 +111,6 @@ def _schedule_ticker_meta(ticker_rows) -> dict[str, dict]:
         str(row["ticker"]).upper(): {
             "ticker": str(row["ticker"]).upper(),
             "name": row["name"] or row["ticker"],
-            "currency": row["currency"],
             "market_cap_currency": row["currency"],
             "market_cap": row["market_cap"],
             "earnings_date": row["next_earnings_date"],
@@ -121,7 +120,7 @@ def _schedule_ticker_meta(ticker_rows) -> dict[str, dict]:
     }
 
 
-def _earnings_schedule(earnings_rows, ticker_meta: dict, owned: set[str], logo_hint) -> list[dict]:
+def _earnings_schedule(earnings_rows, ticker_meta: dict) -> list[dict]:
     collapsed = collapse_near_earnings_events(
         [dict(row) for row in earnings_rows],
         {
@@ -133,23 +132,14 @@ def _earnings_schedule(earnings_rows, ticker_meta: dict, owned: set[str], logo_h
     earnings = []
     for event in collapsed:
         ticker = str(event["ticker"]).upper()
-        meta = ticker_meta.get(ticker)
-        if not meta:
+        if ticker not in ticker_meta:
             continue
-        earnings.append(
-            {
-                **meta,
-                "earnings_date": str(event["earnings_date"])[:10],
-                "source": event["source"],
-                "owned": ticker in owned,
-                "logo": logo_hint(ticker, meta["name"]),
-            }
-        )
+        earnings.append({"ticker": ticker, "earnings_date": str(event["earnings_date"])[:10], "source": event["source"]})
     earnings.sort(key=lambda row: (row["earnings_date"], row["ticker"]))
     return earnings
 
 
-def _dividend_schedule(rows: dict, ticker_meta: dict, start: date, end: date, logo_hint) -> list[dict]:
+def _dividend_schedule(rows: dict, ticker_meta: dict, start: date, end: date) -> list[dict]:
     """배당은 기준일과 지급일을 나눠 싣는다(2026-11-08 사용자 지시). 기준일은 record_date, 없으면 ex_date.
     date는 예전 소비자를 위해 지급일(없으면 배당락일)을 그대로 둔다."""
     dividends = []
@@ -160,8 +150,7 @@ def _dividend_schedule(rows: dict, ticker_meta: dict, start: date, end: date, lo
         if not in_range:
             continue
         ticker = str(event["ticker"]).upper()
-        meta = ticker_meta.get(ticker)
-        if not meta:
+        if ticker not in ticker_meta:
             continue
         estimated_source = str(event.get("source") or "").startswith("estimated")
         dividends.append(
@@ -172,16 +161,10 @@ def _dividend_schedule(rows: dict, ticker_meta: dict, start: date, end: date, lo
                 "base_kind": "record" if event.get("record_date") else "ex",
                 "ex_date": event.get("ex_date") and str(event["ex_date"])[:10],
                 "ticker": ticker,
-                "name": meta["name"],
-                "kind": meta["kind"],
-                "market_cap_currency": meta["market_cap_currency"],
-                "market_cap": meta["market_cap"],
-                "owned": ticker in rows["owned"],
                 "estimated": bool(event.get("pay_date_estimated")),
                 "base_estimated": bool(event.get("ex_date_estimated")) or estimated_source,
                 "amount": event.get("amount"),
                 "currency": event.get("currency"),
-                "logo": logo_hint(ticker, meta["name"]),
             }
         )
     dividends.sort(key=lambda row: (row["date"] or row["base_date"], row["ticker"]))
@@ -201,14 +184,30 @@ def load_schedule(
     with connect() as conn:
         rows = _load_schedule_rows(conn, start, end)
     ticker_meta = _schedule_ticker_meta(rows["tickers"])
-    owned = rows["owned"]
+    earnings = _earnings_schedule(rows["earnings"], ticker_meta)
+    dividends = _dividend_schedule(rows, ticker_meta, start, end)
+    catalysts = _catalysts(ticker_meta, start, end)
+    # 종목 정보(이름·종류·시총·보유·로고)는 일정 행마다 되풀이하지 않고 여기 한 번만 싣는다(2026-12-27) —
+    # 행마다 실을 때는 응답 2.0MB 중 절반이 같은 종목 정보의 반복이었다. 화면이 ticker로 찾아 붙인다.
+    used = {row["ticker"] for group in (earnings, dividends, catalysts) for row in group}
     return {
         "today": today.isoformat(),
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "earnings": _earnings_schedule(rows["earnings"], ticker_meta, owned, logo_hint),
-        "dividends": _dividend_schedule(rows, ticker_meta, start, end, logo_hint),
-        "catalysts": _catalysts(ticker_meta, owned, start, end, logo_hint),
+        "tickers": {
+            ticker: {
+                "name": ticker_meta[ticker]["name"],
+                "kind": ticker_meta[ticker]["kind"],
+                "market_cap_currency": ticker_meta[ticker]["market_cap_currency"],
+                "market_cap": ticker_meta[ticker]["market_cap"],
+                "owned": ticker in rows["owned"],
+                "logo": logo_hint(ticker, ticker_meta[ticker]["name"]),
+            }
+            for ticker in sorted(used)
+        },
+        "earnings": earnings,
+        "dividends": dividends,
+        "catalysts": catalysts,
         "general": _general_events(start, end),
     }
 
@@ -233,7 +232,7 @@ def _importance(event: dict) -> str | None:
     return value if value in ("상", "중", "하") else None
 
 
-def _catalysts(ticker_meta: dict, owned: set[str], start, end, logo_hint) -> list[dict]:
+def _catalysts(ticker_meta: dict, start, end) -> list[dict]:
     """증류 리포트의 기업별 촉매(제목만). 기업 팝업에서는 판정분이 '지난'에 남는다."""
     try:
         companies = company_events._cache().get("companies") or {}
@@ -255,14 +254,8 @@ def _catalysts(ticker_meta: dict, owned: set[str], start, end, logo_hint) -> lis
             rows.append({
                 "date": day.isoformat(),
                 "ticker": meta["ticker"],
-                "name": meta["name"],
-                "kind": meta["kind"],
-                "market_cap_currency": meta["market_cap_currency"],
-                "market_cap": meta["market_cap"],
-                "owned": meta["ticker"] in owned,
                 "title": company_events_plain(event.get("title")),
                 "importance": _importance(event),
-                "logo": logo_hint(meta["ticker"], meta["name"]),
             })
     rows.sort(key=lambda row: (row["date"], row["ticker"]))
     return rows

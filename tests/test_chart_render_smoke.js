@@ -99,7 +99,19 @@ const perfPayload = {
 ctx.document.bySelector.set('#chartView .chart-stage', h.element({ insertBefore() {} }));   // 컨트롤을 범례 줄로 옮겼다 돌려놓는 자리
 set('performanceChartOpen = true; chartTicker = null; chartRange = "1y";');
 canvas.innerHTML = '';
+// 차트 높이는 '화면에서 차트 위를 뺀 나머지'로 잰다. 범례 줄에 같이 놓이는 기간 버튼이 그 전에 채워져 있어야 한다 —
+// 재고 나서 채우면 범례가 두 줄로 넘어가, 화면을 연 첫 그림만 38px 높았다(2026-12-27).
+const rangeHost = ctx.document.getElementById('chartRangeHost');
+rangeHost.innerHTML = '';
+const measure = ctx.performanceChartLayout;
+let rangeButtonsWhenMeasured = null;
+ctx.performanceChartLayout = layoutCtx => {
+  rangeButtonsWhenMeasured = String(rangeHost.innerHTML);
+  return measure(layoutCtx);
+};
 ctx.renderPerformanceChart(perfPayload);
+ctx.performanceChartLayout = measure;
+assert.match(rangeButtonsWhenMeasured, /data-chart-range=/, '기간 버튼은 높이를 재기 전에 그려져 있어야 한다');
 assert.match(drawn(), /<svg class="line-chart/);
 assert.match(drawn(), /perfDot-/);
 assert.doesNotMatch(drawn(), /NaN|undefined/);
