@@ -14,6 +14,7 @@ from html import unescape
 from pathlib import Path
 from typing import Any
 
+from .collectors import history_price_divisor
 from .constants import KOREAN_SUFFIXES, BROWSER_USER_AGENT
 from .dates import now_kst_text, positive_float, to_iso_text, today_kst
 from .dividend_pipeline import normalize_dividend_events
@@ -515,9 +516,12 @@ def _fetch_yahoo_dividends(ticker: str) -> list[dict]:
     hist = stock.history(period="10y", actions=True)
     if hist is not None and not hist.empty and "Dividends" in hist:
         dividends = hist[hist["Dividends"].fillna(0) > 0]["Dividends"]
+        divisor = history_price_divisor(stock, symbol) if len(dividends) else 1.0   # 런던 배당도 펜스로 온다
         for idx, amount in dividends.items():
             ex_date = _date_text(idx)
             amount_value = _float_value(amount)
+            if amount_value and divisor != 1.0:
+                amount_value /= divisor
             if ex_date and amount_value:
                 events[ex_date] = {
                     "ticker": ticker,

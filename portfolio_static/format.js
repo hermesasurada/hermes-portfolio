@@ -349,7 +349,8 @@ function dividendAmountText(v, currency) {
 }
 function dividendMoneyText(v, currency) {
   if (v == null || !Number.isFinite(Number(v))) return "-";
-  const digits = currency === "KRW" || currency === "JPY" ? 0 : 2;
+  // 런던 배당은 펜스 단위로 공시돼 파운드로는 £0.0505처럼 작다 — 둘째 자리에서 자르면 5.05펜스와 4.8펜스가 같아진다.
+  const digits = currency === "KRW" || currency === "JPY" ? 0 : currency === "GBP" ? 4 : 2;
   return `${dividendCurrencyPrefix(currency)}${Number(v).toLocaleString("ko-KR", { maximumFractionDigits: digits })}`;
 }
 function dividendKrwText(v) {

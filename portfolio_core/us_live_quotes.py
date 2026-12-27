@@ -15,7 +15,7 @@ from .db import connect
 from .market_calendar import us_equity_market_status
 from .single_flight import SingleFlight
 from .paths import US_EASTERN
-from .tickers import is_us_stock_ticker, ticker_currency
+from .tickers import is_us_stock_ticker, ticker_currency, yahoo_price_divisor
 
 # 배치 1회로 전 종목 시세를 받으므로(크럼 인증) 짧게 잡아도 외부 요청은 분당 1회 수준.
 US_LIVE_CACHE_SECONDS = 60
@@ -119,6 +119,25 @@ def _quote_error_text(payload: object) -> str:
     return f"Yahoo quote result is null{': ' + detail[:200] if detail else ''}"
 
 
+QUOTE_PRICE_FIELDS = (
+    "regularMarketPrice", "regularMarketPreviousClose", "regularMarketOpen", "regularMarketDayHigh",
+    "regularMarketDayLow", "preMarketPrice", "postMarketPrice",
+)
+
+
+def in_major_unit(symbol: str, row: dict) -> dict:
+    """펜스로 온 시세 행을 파운드로 바꾼다. 단위를 알 수 없으면 가격을 비워 '못 받은 종목'으로 만든다."""
+    try:
+        divisor = yahoo_price_divisor(symbol, row.get("currency"))
+    except ValueError as exc:
+        logging.warning("[yahoo] %s", exc)
+        return {key: value for key, value in row.items() if key not in QUOTE_PRICE_FIELDS}
+    if divisor == 1.0:
+        return row
+    scaled = {key: float(row[key]) / divisor for key in QUOTE_PRICE_FIELDS if row.get(key) is not None}
+    return {**row, **scaled, "currency": "GBP"}
+
+
 def _yahoo_quote_chunk(symbols: list[str], fields: str) -> dict[str, dict]:
     base = (
         "https://query1.finance.yahoo.com/v7/finance/quote"
@@ -145,7 +164,8 @@ def _yahoo_quote_chunk(symbols: list[str], fields: str) -> dict[str, dict]:
         results = _quote_results(payload)
         if results is None:
             raise YahooQuoteUnavailable(_quote_error_text(payload))
-    return {str(item.get("symbol", "")).upper(): item for item in results if isinstance(item, dict) and item.get("symbol")}
+    rows = {str(item.get("symbol", "")).upper(): item for item in results if isinstance(item, dict) and item.get("symbol")}
+    return {symbol: in_major_unit(symbol, row) for symbol, row in rows.items()}
 
 
 def yahoo_quote_batch(symbols: list[str], chunk_size: int = YAHOO_BATCH_SIZE) -> dict[str, dict]:
@@ -154,6 +174,7 @@ def yahoo_quote_batch(symbols: list[str], chunk_size: int = YAHOO_BATCH_SIZE) ->
     fields = ",".join(
         [
             "symbol",
+            "currency",   # 런던의 펜스(GBp) 판별
             "marketState",
             "regularMarketPrice",
             "regularMarketPreviousClose",
@@ -324,7 +345,7 @@ def fetch_us_live_fallback_worker(symbols: list[str], mode: str, include_extende
                                 errors_in_row, len(symbols) - symbols.index(symbol))
                 break
             try:
-                info = yf.Ticker(symbol).info or {}
+                info = in_major_unit(symbol, yf.Ticker(symbol).info or {})
                 errors_in_row = 0
                 item = live_quote_item_from_row(info, include_extended, regular_hours, datetime.now().timestamp())
                 if not item:

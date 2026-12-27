@@ -16,7 +16,7 @@ from typing import Any
 
 from .constants import CRYPTO_MARKETS, MARKET_INDEXES, BROWSER_USER_AGENT
 from .paths import KST
-from .tickers import kr_ticker_code, normalize_yfinance_symbol, ticker_currency
+from .tickers import kr_ticker_code, normalize_yfinance_symbol, ticker_currency, yahoo_price_divisor
 
 def fx_yahoo_symbol(ticker: str) -> str:
     """환율 티커(USDKRW) → 야후 심볼(USDKRW=X). 손수 사전은 두지 않는다(CNY·TWD 누락 사고 이력)."""
@@ -45,8 +45,15 @@ class CollectedPrice:
     recent: list[dict[str, Any] | tuple[str, float]]
 
 
-def _rows_from_frame(frame, tail: int | None = None) -> list[dict[str, Any]]:
-    """pandas 일봉 프레임을 저장용 OHLC 행으로 정규화한다."""
+def history_price_divisor(stock, symbol: str) -> float:
+    """방금 받은 yfinance 이력의 가격 단위(yahoo_price_divisor). 런던 종목만 응답의 통화를 읽는다."""
+    if not symbol.upper().endswith(".L"):
+        return 1.0
+    return yahoo_price_divisor(symbol, (stock.history_metadata or {}).get("currency"))
+
+
+def _rows_from_frame(frame, tail: int | None = None, divisor: float = 1.0) -> list[dict[str, Any]]:
+    """pandas 일봉 프레임을 저장용 OHLC 행으로 정규화한다. 가격은 divisor로 나눈다(펜스 → 파운드)."""
     if frame is None or frame.empty or "Close" not in frame:
         return []
     selected = frame.tail(tail) if tail else frame
@@ -55,17 +62,16 @@ def _rows_from_frame(frame, tail: int | None = None) -> list[dict[str, Any]]:
         close = finite_float(item.get("Close"))
         if close is None or close <= 0:
             continue
-        rows.append(
-            {
-                "date": date.strftime("%Y-%m-%d"),
-                "open": finite_float(item.get("Open")),
-                "high": finite_float(item.get("High")),
-                "low": finite_float(item.get("Low")),
-                "close": close,
-                "volume": finite_float(item.get("Volume")),
-                "adj_close": finite_float(item.get("Adj Close")),
-            }
-        )
+        prices = {
+            "open": finite_float(item.get("Open")),
+            "high": finite_float(item.get("High")),
+            "low": finite_float(item.get("Low")),
+            "close": close,
+            "adj_close": finite_float(item.get("Adj Close")),
+        }
+        if divisor != 1.0:
+            prices = {key: value / divisor if value is not None else None for key, value in prices.items()}
+        rows.append({"date": date.strftime("%Y-%m-%d"), "volume": finite_float(item.get("Volume")), **prices})
     return rows
 
 
@@ -149,10 +155,11 @@ def fetch_history_rows(category: str, ticker: str, period: str = "10y") -> list[
         symbol = YAHOO_INDEX_SYMBOL_OVERRIDES.get(ticker) or (str(meta["symbol"]) if meta else ticker)
     else:
         symbol = normalize_yfinance_symbol(ticker) or ticker
-    hist = yf.Ticker(symbol).history(period=period, auto_adjust=False)
+    stock = yf.Ticker(symbol)
+    hist = stock.history(period=period, auto_adjust=False)
     if hist is None or hist.empty or "Close" not in hist:
         return []
-    return _rows_from_frame(hist)
+    return _rows_from_frame(hist, divisor=history_price_divisor(stock, symbol))
 
 
 def fetch_yahoo_price(ticker: str, cache_ticker: str | None = None, currency: str | None = None) -> CollectedPrice | None:
@@ -163,7 +170,7 @@ def fetch_yahoo_price(ticker: str, cache_ticker: str | None = None, currency: st
     stock = yf.Ticker(ticker)
     hist = stock.history(period="7d", auto_adjust=False)
     if hist is not None and not hist.empty and "Close" in hist:
-        recent = _rows_from_frame(hist, tail=7)
+        recent = _rows_from_frame(hist, tail=7, divisor=history_price_divisor(stock, ticker))
         if recent:
             price_date, price = recent[-1]["date"], recent[-1]["close"]
             return CollectedPrice(cache_ticker, price, currency, "yf", price_date, recent)
@@ -171,14 +178,17 @@ def fetch_yahoo_price(ticker: str, cache_ticker: str | None = None, currency: st
     info = stock.info or {}
     price = info.get("currentPrice") or info.get("regularMarketPrice") or info.get("regularMarketPreviousClose")
     if price:
+        price = float(price) / yahoo_price_divisor(ticker, info.get("currency"))
         price_date = datetime.now(KST).strftime("%Y-%m-%d")
-        return CollectedPrice(cache_ticker, float(price), currency, "yf", price_date, [(price_date, float(price))])
+        return CollectedPrice(cache_ticker, price, currency, "yf", price_date, [(price_date, price)])
     return None
 
 
 def yahoo_batch_target(category: str, ticker: str) -> tuple[str, str, str] | None:
-    """배치 다운로드용 (저장 티커, Yahoo 심볼, 통화) 변환."""
+    """배치 다운로드용 (저장 티커, Yahoo 심볼, 통화) 변환. None이면 호출부가 개별 요청으로 받는다."""
     if category == "overseas":
+        if ticker.upper().endswith(".L"):
+            return None   # 배치 응답에는 통화가 없어 펜스인지 알 수 없다 — 개별 요청(fetch_yahoo_price)은 안다
         return ticker, normalize_yfinance_symbol(ticker) or ticker, ticker_currency(ticker)
     if category == "fx":
         return ticker, fx_yahoo_symbol(ticker), "FX"

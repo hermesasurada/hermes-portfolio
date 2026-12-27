@@ -46,6 +46,19 @@ def normalize_tickers(tickers) -> list[str]:
     return sorted({str(ticker).strip().upper() for ticker in (tickers or []) if ticker and str(ticker).strip()})
 
 
+def yahoo_price_divisor(symbol: str, source_currency: str | None) -> float:
+    """야후 가격·배당을 저장 단위로 바꿀 때 나눌 값. 런던은 펜스(GBp)로 줘서 100, 나머지는 1.
+
+    접미사로 정하지 않는다 — .L에는 파운드(VUSA.L)·달러(CSPX.L)로 거래되는 종목도 있다. .L인데 통화 표시가 없으면
+    ValueError: 어느 단위인지 모르는 값을 저장하면 100배 틀린 가격이 섞인다(2026-12-27)."""
+    currency = str(source_currency or "").strip()
+    if currency == "GBp" or currency.upper() == "GBX":
+        return 100.0
+    if not currency and str(symbol or "").upper().endswith(".L"):
+        raise ValueError(f"{symbol}: 야후 응답에 통화 단위가 없어 펜스인지 파운드인지 알 수 없습니다.")
+    return 1.0
+
+
 def ticker_currency(ticker: str) -> str:
     if ticker in CRYPTO_MARKETS:
         return "KRW"
