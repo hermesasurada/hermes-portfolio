@@ -33,7 +33,9 @@ function syncWatchPanel() {
     .toggle("hidden", !(query || status || watchLookupResult || watchCandidates.length || watchPending.length));
 }
 
+// 입력을 고치거나 결과를 추가해 조회 영역을 비운다. 번호도 올려, 날아가 있던 조회 응답이 뒤늦게 종목을 띄우지 못하게 한다.
 function resetWatchLookup() {
+  watchLookupSeq += 1;
   setWatchStatus("");
   renderWatchLookup(null);
   renderWatchCandidates([]);
@@ -54,11 +56,15 @@ function renderWatchCandidates(candidates = []) {
   syncWatchPanel();
 }
 
+// 조회는 종목마다 걸리는 시간이 달라 응답 순서가 뒤바뀔 수 있다 — 가장 최근에 시작한 조회의 응답만 반영한다(2026-12-27).
+// 늦게 온 옛 응답이 화면을 덮으면 보이는 종목과 '추가하기'로 들어가는 종목이 달라진다.
 async function lookupWatchTicker(query) {
+  const seq = watchLookupSeq += 1;
   setWatchStatus("검색 중...");
   renderWatchCandidates([]);
   try {
     const payload = await apiLookupTicker(query);
+    if (seq !== watchLookupSeq) return;
     if (!payload.ticker && payload.candidates?.length) {
       renderWatchLookup(null);
       renderWatchCandidates(payload.candidates);
@@ -68,6 +74,7 @@ async function lookupWatchTicker(query) {
     renderWatchLookup(payload.ticker);
     setWatchStatus(payload.ticker?.registered ? "이미 관리종목에 등록된 종목입니다." : "");
   } catch (err) {
+    if (seq !== watchLookupSeq) return;
     renderWatchLookup(null);
     setWatchStatus(err.message || String(err), true);
   }
@@ -129,8 +136,7 @@ function initWatchlistControls() {
     }
     input.value = "";
     renderTickerSearchResults("");
-    renderWatchLookup(null);
-    renderWatchCandidates([]);
+    resetWatchLookup();
   });
   document.getElementById("watchApply").addEventListener("click", async () => {
     if (!watchPending.length) return;

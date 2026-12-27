@@ -33,7 +33,15 @@ run_plan() {   # 쪽 포트 묶음
   done
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
   rm -rf "$WORK/chrome_${side}_$plan"
-  "$PY" -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], d['state'], d['count'], 'snapshots,', len(d['errors']), 'missing elements')" "$done_file" "$plan" 2>/dev/null || echo "$plan: no result"
+  # 끝까지 돈 묶음만 성공이다. 브라우저가 죽었거나 시나리오가 중간에 멈추면 실패 — 그 기록으로 대조하면 안 된다.
+  "$PY" -c "
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print(sys.argv[2] + ': no result (브라우저가 끝내지 못했다)'); sys.exit(1)
+print(sys.argv[2], d['state'], d['count'], 'snapshots,', len(d['errors']), 'missing elements')
+sys.exit(0 if d['state'] == 'finished' else 1)" "$done_file" "$plan"
 }
 prefix_of() { case "$1" in lists-*|smoke) echo L ;; charts) echo C ;; touch) echo X ;; esac; }
 
@@ -41,7 +49,10 @@ mode=${1:-}; shift
 case "$mode" in
   base)
     serve old "$WORK/base/portfolio_static" $OLD_PORT
-    for plan in "$@"; do run_plan old $OLD_PORT "$plan"; done ;;
+    rc=0
+    for plan in "$@"; do run_plan old $OLD_PORT "$plan" || rc=1; done
+    [ $rc -eq 0 ] || echo "끝나지 않은 묶음이 있습니다 — 기준 기록을 다시 만드세요" >&2
+    exit $rc ;;
   check)
     plans=(); opts=(); own=""
     while [ $# -gt 0 ]; do
@@ -53,7 +64,8 @@ case "$mode" in
     done
     serve new "$REPO/portfolio_static" $NEW_PORT "$own"
     rc=0
-    for plan in "${plans[@]}"; do run_plan new $NEW_PORT "$plan"; done
+    for plan in "${plans[@]}"; do run_plan new $NEW_PORT "$plan" || rc=1; done
+    [ $rc -eq 0 ] || echo "끝나지 않은 묶음이 있습니다 — 아래 대조 결과와 상관없이 실패입니다" >&2
     for prefix in $(for plan in "${plans[@]}"; do prefix_of "$plan"; done | sort -u); do
       "$PY" "$GOLDEN_DIR/diff_screens.py" "$WORK/snap_old" "$WORK/snap_new" "$prefix" "${opts[@]}" || rc=1
     done
@@ -63,7 +75,7 @@ case "$mode" in
     "$PY" "$GOLDEN_DIR/diff_screens.py" "$WORK/snap_old" "$WORK/snap_new" "$prefix" "$@" ;;
   audit)
     serve new "$REPO/portfolio_static" $NEW_PORT
-    run_plan new $NEW_PORT audit ;;
+    run_plan new $NEW_PORT audit || exit 1 ;;
   stop) pkill -f "$GOLDEN_DIR/replay_server.py"; echo "replay servers stopped" ;;
   *) echo "usage: screens.sh base|check <lists-a lists-b charts touch smoke...> [--own 경로] [대조 옵션] | diff <L|C|X> [대조 옵션] | audit | stop" >&2; exit 2 ;;
 esac

@@ -239,6 +239,22 @@ class CryptoAbortTests(unittest.TestCase):
         self.assertEqual(asked, ["BTC", "DOGE"])                # 셋째부터는 묻지 않는다
         self.assertEqual((fetched, errors), ([], tickers))      # 묻지 않은 종목도 누락으로 남는다
 
+    def test_errors_answered_by_the_server_are_not_connection_failures(self):
+        """서버가 답한 오류(없는 종목 404, 요청 제한 429)는 그 종목만의 일이다 — 연결 장애로 세면 멀쩡한 뒤 종목까지 건너뛴다."""
+        def http(code):
+            return urllib.error.HTTPError("https://api.upbit.com/v1/ticker", code, "error", {}, None)
+
+        answers = {"OLD1": http(404), "OLD2": http(404), "BTC": self.price("BTC"), "ETH": self.price("ETH")}
+        asked, fetched, errors = self.collect(list(answers), answers)
+        self.assertEqual(asked, ["OLD1", "OLD2", "BTC", "ETH"])
+        self.assertEqual((fetched, errors), (["BTC", "ETH"], ["OLD1", "OLD2"]))
+        # 답이 온 오류는 연달아 센 횟수도 지운다: 끊김 1 → 429 → 끊김 1 은 중단이 아니다
+        down = urllib.error.URLError("timed out")
+        answers = {"A": down, "B": http(429), "C": down, "D": self.price("D")}
+        asked, fetched, errors = self.collect(list(answers), answers)
+        self.assertEqual(asked, ["A", "B", "C", "D"])
+        self.assertEqual((fetched, errors), (["D"], ["A", "B", "C"]))
+
     def test_a_success_resets_the_count(self):
         down = TimeoutError("timed out")
         answers = {"BTC": down, "DOGE": self.price("DOGE"), "ETH": down, "SOL": None, "XRP": down}

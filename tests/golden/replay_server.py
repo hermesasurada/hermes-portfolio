@@ -90,10 +90,27 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        query = parse_qs(parsed.query)
+        plan = query.get("plan", [""])[0].replace("/", "_")
+        listing = os.path.join(snap_dir, f"__plan_{plan}.txt")   # 이 묶음이 찍은 스냅샷 이름
+        if parsed.path == "/__start":
+            # 묶음을 다시 돌리기 전에 그 묶음의 지난 기록을 지운다. 남겨 두면 이번 실행이 중간에 죽었을 때
+            # 지난 실행의 스냅샷이 대조에 섞여 "차이 없음"으로 보인다.
+            with lock:
+                names = open(listing, encoding="utf-8").read().split("\n") if os.path.exists(listing) else []
+                for name in [*names, "__done_" + plan]:
+                    path = os.path.join(snap_dir, name + ".json")
+                    if name and os.path.exists(path):
+                        os.remove(path)
+                open(listing, "w", encoding="utf-8").close()
+            return self.send(b"{}")
         if parsed.path == "/__snap":
-            name = parse_qs(parsed.query).get("name", ["x"])[0].replace("/", "_")
+            name = query.get("name", ["x"])[0].replace("/", "_")
             with open(os.path.join(snap_dir, name + ".json"), "wb") as f:
                 f.write(body)
+            if plan and not name.startswith("__"):
+                with lock, open(listing, "a", encoding="utf-8") as f:
+                    f.write(name + "\n")
             return self.send(b"{}")
         note("POST-BLOCKED " + self.path + " " + body[:200].decode("utf-8", "replace"))
         return self.send(b'{"error":"replay server: writes are blocked"}', status=400)

@@ -37,6 +37,8 @@ TRANSIENT_BACKOFF_MAX_SECONDS = 5 * 60
 YAHOO_CHUNK_ABORT_AFTER = 2
 # 코인 시세도 연달아 이만큼 연결에 실패하면 남은 종목은 묻지 않는다. 2026-12-21 새벽 외부 연결이 끊겼을 때 다섯 종목을
 # 차례로 기다리느라 실행 하나가 5분씩 걸렸고(그동안 매분 실행은 잠금에 걸려 건너뜀), 55분 동안 12번 연속 그랬다.
+# 세는 것은 답이 없는 실패(시간 초과·연결 불가)뿐이다 — 서버가 답한 오류(없는 종목 404, 요청 제한 429)는 곧바로 돌아오고
+# 그 종목만의 일이라, 세면 멀쩡한 뒤 종목까지 건너뛴다.
 CRYPTO_ABORT_AFTER = 2
 SOURCE_MISS_KEEP_DAYS = 14
 # 이번 실행에서 통째로 또는 일부 묶음이 실패한 소스. collect_snapshots가 비우고, collect_quotes가 종료 코드에 쓴다.
@@ -546,6 +548,10 @@ def collect_snapshots(categories: list[str], tickers: list[str] | None = None) -
             break
         try:
             crypto = fetch_crypto_krw(ticker)
+        except urllib.error.HTTPError as exc:   # URLError의 하위 — 먼저 받는다
+            print(f"  x {ticker}: {exc}")
+            errors.append(ticker)
+            failed_in_row = 0
         except (urllib.error.URLError, TimeoutError) as exc:
             print(f"  x {ticker}: {exc}")
             errors.append(ticker)

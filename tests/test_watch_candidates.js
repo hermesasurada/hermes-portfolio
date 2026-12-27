@@ -50,6 +50,39 @@ ctx.apiLookupTicker = async query => {
   ctx.resetWatchLookup();
   assert.equal(h.evaluate(ctx, 'watchCandidates.length'), 0);
 
+  // 조회 응답은 순서가 뒤바뀌어 올 수 있다(야후 조회는 종목마다 걸리는 시간이 다르다). 늦게 온 옛 응답이 화면을 덮으면
+  // 보이는 종목과 '추가하기'로 들어가는 종목이 달라진다 — 가장 최근에 시작한 조회만 반영한다.
+  const waiting = {};
+  ctx.apiLookupTicker = query => new Promise((resolve, reject) => { waiting[query] = { resolve, reject }; });
+  const item = ticker => ({ ticker: { ticker, name: `${ticker} Corp`, currency: 'USD', category: 'overseas', registered: false } });
+  const slow = ctx.lookupWatchTicker('SLOW');
+  const fast = ctx.lookupWatchTicker('FAST');
+  waiting.FAST.resolve(item('FAST')); await fast;
+  waiting.SLOW.resolve(item('SLOW')); await slow;
+  assert.match(byId('watchResult').textContent, /^FAST · /, '늦게 온 옛 응답이 새 결과를 덮으면 안 된다');
+  assert.equal(h.evaluate(ctx, 'watchLookupResult.ticker'), 'FAST');
+  // 옛 조회가 늦게 실패해도 새 결과와 안내를 지우지 않는다
+  const failing = ctx.lookupWatchTicker('GONE');
+  const kept = ctx.lookupWatchTicker('KEPT');
+  waiting.KEPT.resolve(item('KEPT')); await kept;
+  waiting.GONE.reject(new Error('GONE 종목명을 찾지 못했습니다.')); await failing;
+  assert.match(byId('watchResult').textContent, /^KEPT · /);
+  assert.equal(byId('watchStatus').textContent, '');
+  // 조회 중에 입력을 고치거나(초기화) 결과를 추가하면, 날아가 있던 응답은 버린다
+  const stale = ctx.lookupWatchTicker('STALE');
+  ctx.resetWatchLookup();
+  waiting.STALE.resolve(item('STALE')); await stale;
+  assert.equal(byId('watchResult').textContent, '-');
+  assert.equal(h.evaluate(ctx, 'watchLookupResult'), null);
+  assert.equal(byId('watchAdd').disabled, true);
+  // 늦게 온 후보 목록도 마찬가지
+  const lateList = ctx.lookupWatchTicker('Astra');
+  const pick = ctx.lookupWatchTicker('AZN');
+  waiting.AZN.resolve(item('AZN')); await pick;
+  waiting.Astra.resolve({ ticker: null, candidates: [{ ticker: 'ASII.JK', name: 'Astra International' }] }); await lateList;
+  assert.equal(h.evaluate(ctx, 'watchCandidates.length'), 0);
+  assert.match(byId('watchResult').textContent, /^AZN · /);
+
   // 후보 줄의 클릭은 묶음에서 한 번만 받는다(렌더마다 다시 묶지 않는다)
   const js = h.readStatic('app-watchlist.js');
   assert.equal(js.match(/getElementById\("watchCandidates"\)\?\.addEventListener\("click"/g).length, 1);

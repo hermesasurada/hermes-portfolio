@@ -8,14 +8,16 @@ record() {   # 쪽(base|new) 코드폴더
   for slot in "t2 15:30:00" "t5 06:45:00"; do
     label=${slot%% *}; frozen=$(utc_time "${slot##* }")
     fresh_home
+    rm -f "$WORK/collect_${side}_$label.json"   # 기록이 실패하면 지난 기록이 남아 그것과 대조하게 된다
     "$PY" -W ignore "$GOLDEN_DIR/record_collect.py" "$code" "$WORK/home" "$WORK/collect_${side}_$label.json" "$frozen" 2>"$WORK/collect_${side}_$label.err" | tail -1
+    [ -f "$WORK/collect_${side}_$label.json" ] || { echo "기록 실패($side $label) — $WORK/collect_${side}_$label.err" >&2; return 1; }
   done
 }
 case "${1:-}" in
-  base) record base "$WORK/base" ;;
+  base) record base "$WORK/base" || exit 1 ;;
   check)
     shift
-    copy_repo new_collect; record new "$WORK/new_collect"
+    copy_repo new_collect; record new "$WORK/new_collect" || exit 1
     rc=0
     for t in t2 t5; do
       echo "== $t"; "$PY" "$GOLDEN_DIR/diff_collect.py" "$WORK/collect_base_$t.json" "$WORK/collect_new_$t.json" "$@" || rc=1

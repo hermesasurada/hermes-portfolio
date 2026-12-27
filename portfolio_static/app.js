@@ -49,6 +49,7 @@ let performanceFixedFx = true;
 let mobileAccountsCollapsed = true;
 let watchLookupResult = null;
 let watchCandidates = [];   // 회사명으로 찾은 후보(티커로 못 찾았을 때)
+let watchLookupSeq = 0;     // 조회 번호 — 가장 최근 조회의 응답만 화면에 반영한다
 let watchPending = [];
 let transactionRows = [];
 let transactionPage = 1;

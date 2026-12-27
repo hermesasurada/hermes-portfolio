@@ -161,7 +161,8 @@ function snapshot(win, withStyles = true) {
 }
 
 async function post(name, snap) {
-  await fetch("/__snap?name=" + encodeURIComponent(name), { method: "POST", body: JSON.stringify(snap) });
+  const plan = encodeURIComponent(window.__run.plan || "");
+  await fetch("/__snap?name=" + encodeURIComponent(name) + "&plan=" + plan, { method: "POST", body: JSON.stringify(snap) });
   window.__run.done.push(name);
   statusEl.textContent = window.__run.done.length + " " + name;
 }
@@ -188,6 +189,7 @@ function pointer(win, target, type, x, y, extra = {}) {
 window.__scenarios = {};
 window.__start = async function (planName, opts = {}) {
   const run = window.__run = { state: "running", done: [], errors: [], plan: planName };
+  await fetch("/__start?plan=" + encodeURIComponent(planName), { method: "POST" });   // 이 묶음의 지난 기록을 지운다
   try {
     await window.__scenarios[planName](opts);
     run.state = "finished";
