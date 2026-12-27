@@ -469,118 +469,130 @@ def load_technical_stats_cache(conn: sqlite3.Connection, tickers: Iterable[str])
     return result
 
 
+def _load_technical_materials(conn: sqlite3.Connection, clean_tickers: list[str]) -> dict:
+    """지표 계산 재료를 한꺼번에 읽는다 — 일봉(기준지수 포함), 배당·분할·환율·배당수익률·통화."""
+    query_tickers = sorted(set(clean_tickers) | {BETA_BENCHMARK} | {
+        beta_benchmark(ticker) for ticker in clean_tickers
+    })
+    grouped: dict[str, list[sqlite3.Row]] = {ticker: [] for ticker in query_tickers}
+    cutoff = (datetime.now(KST).date() - timedelta(days=TECHNICAL_LOOKBACK_DAYS)).isoformat()
+    rows = conn.execute(
+        f"""
+        SELECT ticker, date, close, high, low
+        FROM daily_prices
+        WHERE ticker IN ({placeholders(query_tickers)})
+          AND date >= ?
+          AND close IS NOT NULL
+        ORDER BY ticker, date
+        """,
+        [*query_tickers, cutoff],
+    ).fetchall()
+    for row in rows:
+        grouped[row["ticker"]].append(row)
+    # 상장일 이전 가격(SPAC 합병 전 10달러대, DELL의 추적주 DVMT 등)은 그 종목의 가격이 아니다 —
+    # 수익률·추세·β에 넣지 않는다(2026-10-30: OKLO 3·5년 수익률이 전부 SPAC 가격이었다).
+    for ticker, list_date in load_listing_dates(conn, clean_tickers).items():
+        if list_date and grouped.get(ticker):
+            grouped[ticker] = [row for row in grouped[ticker] if row["date"] >= list_date]
+
+    # 총수익(배당 재투자) 시계열 재료 — 배당·분할·FX·배당수익률 일괄 로딩
+    ticker_placeholders = placeholders(clean_tickers)
+    today_text = datetime.now(KST).date().isoformat()
+    dividends: dict[str, list] = {ticker: [] for ticker in clean_tickers}
+    for row in conn.execute(
+        f"""
+        SELECT ticker, ex_date, record_date, pay_date, declaration_date, amount, currency, source
+        FROM dividend_events
+        WHERE ticker IN ({ticker_placeholders})
+          AND amount IS NOT NULL AND amount > 0
+          AND date(COALESCE(ex_date, record_date, pay_date)) <= ?
+        ORDER BY ticker, date(COALESCE(record_date, ex_date, pay_date))
+        """,
+        [*clean_tickers, today_text],
+    ).fetchall():
+        dividends[row["ticker"]].append(row)
+    splits: dict[str, list[dict]] = {ticker: [] for ticker in clean_tickers}
+    for row in conn.execute(
+        f"""
+        SELECT ticker, split_date, ratio, source
+        FROM stock_splits
+        WHERE ticker IN ({ticker_placeholders})
+        ORDER BY ticker, split_date
+        """,
+        clean_tickers,
+    ).fetchall():
+        splits[row["ticker"]].append(dict(row))
+    fx_series: dict[str, list[tuple[str, float]]] = {}
+    for row in conn.execute(
+        f"""
+        SELECT ticker, date, close
+        FROM daily_prices
+        WHERE ticker IN ({placeholders(list(FX_TICKERS))})
+          AND date >= ? AND close IS NOT NULL
+        ORDER BY ticker, date
+        """,
+        [*FX_TICKERS, cutoff],
+    ).fetchall():
+        fx_series.setdefault(row["ticker"], []).append((row["date"], float(row["close"])))
+    yields = {
+        row["ticker"]: positive_float(row["dividend_yield"])
+        for row in conn.execute(
+            f"SELECT ticker, dividend_yield FROM ticker_stats_cache WHERE ticker IN ({ticker_placeholders})",
+            clean_tickers,
+        ).fetchall()
+    }
+    currencies: dict[str, str] = {}
+    for row in conn.execute(
+        f"""
+        SELECT ticker, currency
+        FROM tickers
+        WHERE ticker IN ({ticker_placeholders})
+        """,
+        clean_tickers,
+    ).fetchall():
+        currencies[row["ticker"]] = row["currency"] or ticker_currency(row["ticker"])
+    return {"prices": grouped, "dividends": dividends, "splits": splits, "fx_lookup": build_fx_lookup(fx_series),
+            "yields": yields, "currencies": currencies}
+
+
+def _technical_payload(ticker: str, materials: dict) -> tuple[dict, list]:
+    """한 종목의 지표 묶음(캐시에 저장할 payload)과 계산에 쓴 일봉."""
+    grouped = materials["prices"]
+    price_rows = grouped.get(ticker, [])
+    daily_rsi = rsi_series([float(row["close"]) for row in price_rows])
+    adj_benchmark = beta_benchmark(ticker)
+    payload = calculate_technical_stats(
+        price_rows, daily_rsi, grouped.get(BETA_BENCHMARK, []),
+        grouped.get(adj_benchmark, []) if adj_benchmark != BETA_BENCHMARK else None,
+    )
+    payload["beta_benchmark"] = adj_benchmark
+    tr_performance = total_return_performance(
+        price_rows,
+        materials["dividends"].get(ticker, []),
+        materials["splits"].get(ticker, []),
+        materials["currencies"].get(ticker) or ticker_currency(ticker),
+        materials["fx_lookup"],
+        materials["yields"].get(ticker),
+    )
+    payload["performance_tr"] = tr_performance["values"]
+    payload["performance_tr_quality"] = tr_performance["quality"]
+    # 추세 3종은 기간 수익률과 같은 배당 포함 가격으로 다시 낸다(calculate_technical_stats는 종가 기준).
+    payload.update(trend_performance(tr_performance["growth"]))
+    payload.update(trend_performance_10y(tr_performance["growth"], [row["date"] for row in price_rows]))
+    return payload, price_rows
+
+
 def refresh_technical_stats_cache(tickers: Iterable[str]) -> int:
     clean_tickers = normalize_tickers(tickers)
     if not clean_tickers:
         return 0
     with connect() as conn:
         ensure_technical_stats_cache_table(conn)
-        query_tickers = sorted(set(clean_tickers) | {BETA_BENCHMARK} | {
-            beta_benchmark(ticker) for ticker in clean_tickers
-        })
-        grouped: dict[str, list[sqlite3.Row]] = {ticker: [] for ticker in query_tickers}
-        cutoff = (datetime.now(KST).date() - timedelta(days=TECHNICAL_LOOKBACK_DAYS)).isoformat()
-        rows = conn.execute(
-            f"""
-            SELECT ticker, date, close, high, low
-            FROM daily_prices
-            WHERE ticker IN ({placeholders(query_tickers)})
-              AND date >= ?
-              AND close IS NOT NULL
-            ORDER BY ticker, date
-            """,
-            [*query_tickers, cutoff],
-        ).fetchall()
-        for row in rows:
-            grouped[row["ticker"]].append(row)
-        # 상장일 이전 가격(SPAC 합병 전 10달러대, DELL의 추적주 DVMT 등)은 그 종목의 가격이 아니다 —
-        # 수익률·추세·β에 넣지 않는다(2026-10-30: OKLO 3·5년 수익률이 전부 SPAC 가격이었다).
-        for ticker, list_date in load_listing_dates(conn, clean_tickers).items():
-            if list_date and grouped.get(ticker):
-                grouped[ticker] = [row for row in grouped[ticker] if row["date"] >= list_date]
-
-        # 총수익(배당 재투자) 시계열 재료 — 배당·분할·FX·배당수익률 일괄 로딩
-        ticker_placeholders = placeholders(clean_tickers)
-        today_text = datetime.now(KST).date().isoformat()
-        dividend_rows_by_ticker: dict[str, list] = {ticker: [] for ticker in clean_tickers}
-        for row in conn.execute(
-            f"""
-            SELECT ticker, ex_date, record_date, pay_date, declaration_date, amount, currency, source
-            FROM dividend_events
-            WHERE ticker IN ({ticker_placeholders})
-              AND amount IS NOT NULL AND amount > 0
-              AND date(COALESCE(ex_date, record_date, pay_date)) <= ?
-            ORDER BY ticker, date(COALESCE(record_date, ex_date, pay_date))
-            """,
-            [*clean_tickers, today_text],
-        ).fetchall():
-            dividend_rows_by_ticker[row["ticker"]].append(row)
-        splits_by_ticker: dict[str, list[dict]] = {ticker: [] for ticker in clean_tickers}
-        for row in conn.execute(
-            f"""
-            SELECT ticker, split_date, ratio, source
-            FROM stock_splits
-            WHERE ticker IN ({ticker_placeholders})
-            ORDER BY ticker, split_date
-            """,
-            clean_tickers,
-        ).fetchall():
-            splits_by_ticker[row["ticker"]].append(dict(row))
-        fx_series: dict[str, list[tuple[str, float]]] = {}
-        for row in conn.execute(
-            f"""
-            SELECT ticker, date, close
-            FROM daily_prices
-            WHERE ticker IN ({placeholders(list(FX_TICKERS))})
-              AND date >= ? AND close IS NOT NULL
-            ORDER BY ticker, date
-            """,
-            [*FX_TICKERS, cutoff],
-        ).fetchall():
-            fx_series.setdefault(row["ticker"], []).append((row["date"], float(row["close"])))
-        fx_lookup = build_fx_lookup(fx_series)
-        yield_by_ticker = {
-            row["ticker"]: positive_float(row["dividend_yield"])
-            for row in conn.execute(
-                f"SELECT ticker, dividend_yield FROM ticker_stats_cache WHERE ticker IN ({ticker_placeholders})",
-                clean_tickers,
-            ).fetchall()
-        }
-        currency_by_ticker: dict[str, str] = {}
-        for row in conn.execute(
-            f"""
-            SELECT ticker, currency
-            FROM tickers
-            WHERE ticker IN ({ticker_placeholders})
-            """,
-            clean_tickers,
-        ).fetchall():
-            currency_by_ticker[row["ticker"]] = row["currency"] or ticker_currency(row["ticker"])
-
+        materials = _load_technical_materials(conn, clean_tickers)
         now_text = datetime.now(KST).isoformat(timespec="seconds")
         updated = 0
         for ticker in clean_tickers:
-            price_rows = grouped.get(ticker, [])
-            daily_rsi = rsi_series([float(row["close"]) for row in price_rows])
-            adj_benchmark = beta_benchmark(ticker)
-            payload = calculate_technical_stats(
-                price_rows, daily_rsi, grouped.get(BETA_BENCHMARK, []),
-                grouped.get(adj_benchmark, []) if adj_benchmark != BETA_BENCHMARK else None,
-            )
-            payload["beta_benchmark"] = adj_benchmark
-            tr_performance = total_return_performance(
-                price_rows,
-                dividend_rows_by_ticker.get(ticker, []),
-                splits_by_ticker.get(ticker, []),
-                currency_by_ticker.get(ticker) or ticker_currency(ticker),
-                fx_lookup,
-                yield_by_ticker.get(ticker),
-            )
-            payload["performance_tr"] = tr_performance["values"]
-            payload["performance_tr_quality"] = tr_performance["quality"]
-            # 추세 3종은 기간 수익률과 같은 배당 포함 가격으로 다시 낸다(calculate_technical_stats는 종가 기준).
-            payload.update(trend_performance(tr_performance["growth"]))
-            payload.update(trend_performance_10y(tr_performance["growth"], [row["date"] for row in price_rows]))
+            payload, price_rows = _technical_payload(ticker, materials)
             conn.execute(
                 """
                 INSERT INTO ticker_technical_stats_cache

@@ -274,6 +274,65 @@ def _split_break_ratio(price_ratio: float, break_date: str, splits: list[dict]) 
     return None
 
 
+def _material_splits(conn, ticker: str) -> list[dict]:
+    """가격 단절을 만들 만큼 큰 분할 기록."""
+    return [
+        {"split_date": row["split_date"], "ratio": float(row["ratio"])}
+        for row in conn.execute(
+            """
+            SELECT split_date, ratio
+            FROM stock_splits
+            WHERE ticker = ?
+              AND ratio IS NOT NULL
+              AND ABS(ratio - 1.0) > 0.000000000001
+            """,
+            (ticker,),
+        ).fetchall()
+        if row["ratio"] is not None
+        and float(row["ratio"]) > 0
+        and _material_split_ratio(float(row["ratio"]))
+    ]
+
+
+def _old_scale_start(rows: list[dict], idx: int, ratio: float) -> int:
+    """단절(idx) 앞에서 옛 스케일이 시작되는 행. 0이면 이력 맨 앞부터 옛 스케일이다.
+
+    ⚠ '이전 전체'를 나누면 안 된다. 분할 직후 야후가 옛 스케일 데이터를 '부분' 재유입하면(이미 보정된
+    과거 + 옛 스케일 구간 혼재), 하락 단절 앞의 정합 구간까지 부당하게 나뉘어 수집이 반복될수록 ÷4, ÷8로
+    무너진다(실사고: MLI 이중 보정). 과거 방향으로 역스캔해 '역단절(비율≈ratio, 옛 스케일 시작)'을 만나면
+    거기서 멈춰, 옛 스케일 연속 구간만 나눈다."""
+    for back in range(idx - 1, 0, -1):
+        back_ratio = rows[back]["close"] / rows[back - 1]["close"]
+        if abs(back_ratio - ratio) / ratio <= SPLIT_REPAIR_TOLERANCE:
+            return back
+    return 0
+
+
+def _rescale_before_split(conn, ticker: str, ratio: float, break_date: str, start_date: str | None) -> None:
+    """단절일 앞(start_date부터, 없으면 전부)의 일봉을 분할 비율로 맞춘다."""
+    start_clause = ""
+    params: tuple = (ratio, ticker, break_date)
+    if start_date is not None:
+        start_clause = " AND date >= ?"
+        params = (ratio, ticker, break_date, start_date)
+    conn.execute(
+        f"""
+        UPDATE daily_prices
+        SET open = CASE WHEN open IS NULL THEN NULL ELSE open / ? END,
+            high = CASE WHEN high IS NULL THEN NULL ELSE high / ? END,
+            low = CASE WHEN low IS NULL THEN NULL ELSE low / ? END,
+            -- 거래량·수정종가도 분할 단위로 맞춘다(1321.T 1:100 — 안 하면 분할 전
+            -- 거래량이 100배 작게 남는다). 야후가 분할을 반영해 다시 주는 값과 같다.
+            volume = CASE WHEN volume IS NULL THEN NULL ELSE volume * ? END,
+            adj_close = CASE WHEN adj_close IS NULL THEN NULL ELSE adj_close / ? END,
+            close = close / ?
+        WHERE ticker = ?
+          AND date < ?{start_clause}
+        """,
+        (ratio, ratio, ratio, ratio, ratio, *params),
+    )
+
+
 def repair_split_adjusted_daily_prices(tickers: Iterable[str], since: str | None = None) -> dict[str, int]:
     """Repair raw-close split discontinuities in `daily_prices`.
 
@@ -295,70 +354,21 @@ def repair_split_adjusted_daily_prices(tickers: Iterable[str], since: str | None
     with connect() as conn:
         ensure_stock_split_tables(conn)
         for ticker in clean_tickers:
-            splits = [
-                {"split_date": row["split_date"], "ratio": float(row["ratio"])}
-                for row in conn.execute(
-                    """
-                    SELECT split_date, ratio
-                    FROM stock_splits
-                    WHERE ticker = ?
-                      AND ratio IS NOT NULL
-                      AND ABS(ratio - 1.0) > 0.000000000001
-                    """,
-                    (ticker,),
-                ).fetchall()
-                if row["ratio"] is not None
-                and float(row["ratio"]) > 0
-                and _material_split_ratio(float(row["ratio"]))
-            ]
+            splits = _material_splits(conn, ticker)
             if not splits:
                 continue
-
             rows = _load_close_rows(conn, ticker, since)
             if len(rows) < 2:
                 continue
 
             updates = 0
             for idx in range(1, len(rows)):
-                prev = rows[idx - 1]["close"]
-                cur = rows[idx]["close"]
-                ratio = _split_break_ratio(cur / prev, rows[idx]["date"], splits)
+                ratio = _split_break_ratio(rows[idx]["close"] / rows[idx - 1]["close"], rows[idx]["date"], splits)
                 if ratio is None:
                     continue
-                break_date = rows[idx]["date"]
-                # ⚠ '이전 전체'를 나누면 안 된다. 분할 직후 야후가 옛 스케일
-                # 데이터를 '부분' 재유입하면(이미 보정된 과거 + 옛 스케일
-                # 구간 혼재), 하락 단절 앞의 정합 구간까지 부당하게 나뉘어
-                # 수집이 반복될수록 ÷4, ÷8로 무너진다(실사고: MLI 이중 보정).
-                # 과거 방향으로 역스캔해 '역단절(비율≈ratio, 옛 스케일 시작)'
-                # 을 만나면 거기서 멈춰, 옛 스케일 연속 구간만 나눈다.
-                start_idx = 0
-                for back in range(idx - 1, 0, -1):
-                    back_ratio = rows[back]["close"] / rows[back - 1]["close"]
-                    if abs(back_ratio - ratio) / ratio <= SPLIT_REPAIR_TOLERANCE:
-                        start_idx = back
-                        break
-                start_clause = ""
-                params: tuple = (ratio, ticker, break_date)
-                if start_idx > 0:
-                    start_clause = " AND date >= ?"
-                    params = (ratio, ticker, break_date, rows[start_idx]["date"])
-                conn.execute(
-                    f"""
-                    UPDATE daily_prices
-                    SET open = CASE WHEN open IS NULL THEN NULL ELSE open / ? END,
-                        high = CASE WHEN high IS NULL THEN NULL ELSE high / ? END,
-                        low = CASE WHEN low IS NULL THEN NULL ELSE low / ? END,
-                        -- 거래량·수정종가도 분할 단위로 맞춘다(1321.T 1:100 — 안 하면 분할 전
-                        -- 거래량이 100배 작게 남는다). 야후가 분할을 반영해 다시 주는 값과 같다.
-                        volume = CASE WHEN volume IS NULL THEN NULL ELSE volume * ? END,
-                        adj_close = CASE WHEN adj_close IS NULL THEN NULL ELSE adj_close / ? END,
-                        close = close / ?
-                    WHERE ticker = ?
-                      AND date < ?{start_clause}
-                    """,
-                    (ratio, ratio, ratio, ratio, ratio, *params),
-                )
+                start_idx = _old_scale_start(rows, idx, ratio)
+                _rescale_before_split(conn, ticker, ratio, rows[idx]["date"],
+                                      rows[start_idx]["date"] if start_idx > 0 else None)
                 for prior in rows[start_idx:idx]:
                     prior["close"] /= ratio
                 updates += 1
@@ -366,6 +376,62 @@ def repair_split_adjusted_daily_prices(tickers: Iterable[str], since: str | None
                 repaired[ticker] = updates
         conn.commit()
     return repaired
+
+
+def _in_spike_band(ratio: float) -> bool:
+    return SPIKE_EXTREME_LOW <= ratio <= SPIKE_EXTREME_HIGH
+
+
+def _spike_dates(closes: list[tuple[str, float]], near_split_date, check_head: bool) -> list[str]:
+    """지울 날짜들 — 튀었다가 곧바로 복귀한 구간, 그리고 (check_head면) 이력 맨 앞의 다른 스케일 행."""
+    n = len(closes)
+    to_delete: list[str] = []
+    # 이력 맨 앞의 몇 행만 다른 스케일인 경우(1489.T 2017-02-09·10 — 상장 전 분할
+    # 미반영 가격, 거래량 0): 양끝 비교가 불가하니 '그 뒤로 SPIKE_HEAD_MIN_ROWS행이
+    # 이어지는 스케일'을 정상으로 본다. since 검사(앵커부터 시작)에서는 하지 않는다.
+    start = 1  # 끝값은 양끝 비교가 불가하므로 건드리지 않는다
+    if check_head and n > SPIKE_MAX_RUN_DAYS + SPIKE_HEAD_MIN_ROWS:
+        for k in range(1, SPIKE_MAX_RUN_DAYS + 1):
+            ratio = closes[k][1] / closes[k - 1][1] if closes[k - 1][1] else 1.0
+            if _in_spike_band(ratio):
+                continue
+            tail = closes[k:k + SPIKE_HEAD_MIN_ROWS]
+            steady = all(_in_spike_band(b[1] / a[1]) for a, b in zip(tail, tail[1:]) if a[1])
+            if steady and not any(near_split_date(closes[h][0]) for h in range(k)):
+                to_delete.extend(closes[h][0] for h in range(k))
+                start = k + 1
+            break
+    i = start
+    while i < n - 1:
+        prev = closes[i - 1][1]
+        ratio = closes[i][1] / prev if prev else 1.0
+        if _in_spike_band(ratio):
+            i += 1
+            continue
+        # prev 대비 극단 이탈이 이어지는 구간[i, j)
+        j = i
+        while j < n:
+            r = closes[j][1] / prev if prev else 1.0
+            if _in_spike_band(r):
+                break
+            j += 1
+        if j >= n:
+            # 끝까지 극단(복귀 없음) → 스케일 변화/실제로 보고 보존. 검사는 멈추지 않고
+            # 바뀐 스케일을 새 기준으로 이어 간다 — 예전엔 여기서 종목 검사를 통째로
+            # 끝내 그 뒤의 bad tick(1489.T 2024-01-17·18, 1/30 가격)이 남았다.
+            i += 1
+            continue
+        continuity = closes[j][1] / prev if prev else None
+        run_dates = [closes[k][0] for k in range(i, j)]
+        if (
+            (j - i) <= SPIKE_MAX_RUN_DAYS
+            and continuity is not None
+            and SPIKE_CONTINUITY_LOW <= continuity <= SPIKE_CONTINUITY_HIGH
+            and not any(near_split_date(rd) for rd in run_dates)
+        ):
+            to_delete.extend(run_dates)
+        i = j
+    return to_delete
 
 
 def sanitize_price_spikes(tickers: Iterable[str], since: str | None = None) -> dict[str, int]:
@@ -394,62 +460,14 @@ def sanitize_price_spikes(tickers: Iterable[str], since: str | None = None) -> d
                 )
                 if parsed
             ]
-            closes = [(r["date"], float(r["close"])) for r in rows]
-            n = len(closes)
-            to_delete: list[str] = []
-            near_split_date = lambda day: parse_iso_date(day) is not None and any(
-                abs((parse_iso_date(day) - sd).days) <= SPLIT_REPAIR_MAX_DATE_DISTANCE_DAYS
-                for sd in split_dates
-            )
-            # 이력 맨 앞의 몇 행만 다른 스케일인 경우(1489.T 2017-02-09·10 — 상장 전 분할
-            # 미반영 가격, 거래량 0): 양끝 비교가 불가하니 '그 뒤로 SPIKE_HEAD_MIN_ROWS행이
-            # 이어지는 스케일'을 정상으로 본다. since 검사(앵커부터 시작)에서는 하지 않는다.
-            start = 1  # 끝값은 양끝 비교가 불가하므로 건드리지 않는다
-            if not since and n > SPIKE_MAX_RUN_DAYS + SPIKE_HEAD_MIN_ROWS:
-                for k in range(1, SPIKE_MAX_RUN_DAYS + 1):
-                    ratio = closes[k][1] / closes[k - 1][1] if closes[k - 1][1] else 1.0
-                    if SPIKE_EXTREME_LOW <= ratio <= SPIKE_EXTREME_HIGH:
-                        continue
-                    tail = closes[k:k + SPIKE_HEAD_MIN_ROWS]
-                    steady = all(
-                        SPIKE_EXTREME_LOW <= b[1] / a[1] <= SPIKE_EXTREME_HIGH
-                        for a, b in zip(tail, tail[1:]) if a[1]
-                    )
-                    if steady and not any(near_split_date(closes[h][0]) for h in range(k)):
-                        to_delete.extend(closes[h][0] for h in range(k))
-                        start = k + 1
-                    break
-            i = start
-            while i < n - 1:
-                prev = closes[i - 1][1]
-                ratio = closes[i][1] / prev if prev else 1.0
-                if SPIKE_EXTREME_LOW <= ratio <= SPIKE_EXTREME_HIGH:
-                    i += 1
-                    continue
-                # prev 대비 극단 이탈이 이어지는 구간[i, j)
-                j = i
-                while j < n:
-                    r = closes[j][1] / prev if prev else 1.0
-                    if SPIKE_EXTREME_LOW <= r <= SPIKE_EXTREME_HIGH:
-                        break
-                    j += 1
-                if j >= n:
-                    # 끝까지 극단(복귀 없음) → 스케일 변화/실제로 보고 보존. 검사는 멈추지 않고
-                    # 바뀐 스케일을 새 기준으로 이어 간다 — 예전엔 여기서 종목 검사를 통째로
-                    # 끝내 그 뒤의 bad tick(1489.T 2024-01-17·18, 1/30 가격)이 남았다.
-                    i += 1
-                    continue
-                continuity = closes[j][1] / prev if prev else None
-                run_dates = [closes[k][0] for k in range(i, j)]
-                near_split = any(near_split_date(rd) for rd in run_dates)
-                if (
-                    (j - i) <= SPIKE_MAX_RUN_DAYS
-                    and continuity is not None
-                    and SPIKE_CONTINUITY_LOW <= continuity <= SPIKE_CONTINUITY_HIGH
-                    and not near_split
-                ):
-                    to_delete.extend(run_dates)
-                i = j
+
+            def near_split_date(day: str) -> bool:
+                parsed = parse_iso_date(day)
+                return parsed is not None and any(
+                    abs((parsed - sd).days) <= SPLIT_REPAIR_MAX_DATE_DISTANCE_DAYS for sd in split_dates
+                )
+
+            to_delete = _spike_dates([(r["date"], float(r["close"])) for r in rows], near_split_date, not since)
             if to_delete:
                 placeholders = ",".join("?" for _ in to_delete)
                 conn.execute(

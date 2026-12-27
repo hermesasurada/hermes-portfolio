@@ -279,7 +279,8 @@ def stale_session_open(ohlc: dict, previous_open: float | None) -> bool:
     return False
 
 
-def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPrice], list[str]]:
+def _yahoo_requests(watch: dict[str, list[str]]) -> dict[str, tuple[str, str]]:
+    """야후 심볼 → (우리 티커, 통화). 해외 종목·환율·지수(코스피는 네이버가 맡는다)."""
     requests: dict[str, tuple[str, str]] = {}
     for ticker in watch.get("overseas", []):
         symbol = normalize_yfinance_symbol(ticker) or ticker
@@ -293,19 +294,16 @@ def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
         meta = MARKET_INDEXES.get(ticker)
         if meta:
             requests[str(meta["symbol"]).upper()] = (ticker, str(meta["currency"]))
-    if not requests:
-        return [], []
+    return requests
 
-    ready, wait_seconds = source_ready("yahoo")
-    if not ready:
-        print(f"  - yahoo backoff active ({wait_seconds}s remaining)")
-        _source_failed("yahoo", _backoff_reason("yahoo", wait_seconds))
-        return [], [ticker for ticker, _ in requests.values()]
 
-    # 묶음(120종목)마다 따로 받는다. 한 묶음이 실패해도 받은 묶음은 저장한다 — 예전엔 다섯 묶음 중
-    # 하나만 터져도 전부 버리고 전 종목을 누락으로 돌렸다(2026-11-29 이후 '전 종목 누락' 50회).
+def _yahoo_quote_rows(symbols: list[str]) -> dict[str, dict] | None:
+    """묶음(120종목)마다 따로 받은 시세 행. 전부 실패하면 물러날 시간을 기록하고 None.
+
+    한 묶음이 실패해도 받은 묶음은 저장한다 — 예전엔 다섯 묶음 중 하나만 터져도 전부 버리고 전 종목을
+    누락으로 돌렸다(2026-11-29 이후 '전 종목 누락' 50회)."""
     rows: dict[str, dict] = {}
-    batches = chunks(list(requests), YAHOO_BATCH_SIZE)
+    batches = chunks(symbols, YAHOO_BATCH_SIZE)
     chunk_errors: list[tuple[int, Exception]] = []
     succeeded = 0
     failed_in_row = 0
@@ -327,21 +325,21 @@ def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
             delay = 60
         print(f"  x yahoo batch: {last_error} (backoff {delay}s)")
         _source_failed("yahoo", last_error)
-        return [], [ticker for ticker, _ in requests.values()]
+        return None
     try:
         record_source_success("yahoo")
     except Exception as exc:
         print(f"  x Yahoo source state write skipped: {exc}")
     if chunk_errors:
-        # 일부만 실패: 물러나지 않고 다음 분 실행이 다시 받는다. 실패한 묶음의 종목은 아래에서 누락으로 잡힌다.
+        # 일부만 실패: 물러나지 않고 다음 분 실행이 다시 받는다. 실패한 묶음의 종목은 호출한 쪽에서 누락으로 잡힌다.
         for index, exc in chunk_errors:
             print(f"  x yahoo chunk {index + 1}/{len(batches)}: {exc}")
         _source_failed("yahoo", f"{len(batches) - succeeded}/{len(batches)} chunks failed: {chunk_errors[-1][1]}")
-    try:
-        save_live_quote_rows(rows)
-    except Exception as exc:
-        print(f"  x shared Yahoo cache write skipped: {exc}")
+    return rows
 
+
+def _yahoo_collected(requests: dict[str, tuple[str, str]], rows: dict[str, dict]) -> tuple[list[CollectedPrice], list[str]]:
+    """시세 행 → 저장할 일봉(받은 것)과 누락 티커."""
     fetched: list[CollectedPrice] = []
     missing: list[str] = []
     quoted = [
@@ -382,6 +380,27 @@ def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
     return fetched, missing
 
 
+def fetch_yahoo_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPrice], list[str]]:
+    requests = _yahoo_requests(watch)
+    if not requests:
+        return [], []
+
+    ready, wait_seconds = source_ready("yahoo")
+    if not ready:
+        print(f"  - yahoo backoff active ({wait_seconds}s remaining)")
+        _source_failed("yahoo", _backoff_reason("yahoo", wait_seconds))
+        return [], [ticker for ticker, _ in requests.values()]
+
+    rows = _yahoo_quote_rows(list(requests))
+    if rows is None:
+        return [], [ticker for ticker, _ in requests.values()]
+    try:
+        save_live_quote_rows(rows)
+    except Exception as exc:
+        print(f"  x shared Yahoo cache write skipped: {exc}")
+    return _yahoo_collected(requests, rows)
+
+
 def naver_realtime(query: str) -> dict:
     url = f"https://polling.finance.naver.com/api/realtime?query={quote(query, safe=':,')}"
     request = urllib.request.Request(url, headers=NAVER_HEADERS)
@@ -394,6 +413,61 @@ def naver_realtime(query: str) -> dict:
             return json.loads(raw.decode("utf-8"))
         except UnicodeDecodeError:
             return json.loads(raw.decode("cp949"))
+
+
+def _naver_rows(query: str) -> tuple[str, list[dict]]:
+    """네이버 폴링 응답의 (기록할 거래일, 시세 행들)."""
+    result = naver_realtime(query).get("result") or {}
+    return kr_market_date(result.get("time")), [
+        row for area in result.get("areas") or [] for row in area.get("datas") or []
+    ]
+
+
+def _naver_stock_snapshots(ticker_by_code: dict[str, str], in_session: bool) -> list[CollectedPrice]:
+    date_text, rows = _naver_rows(f"SERVICE_ITEM:{','.join(ticker_by_code)}")
+    fetched: list[CollectedPrice] = []
+    for row in rows:
+        ticker = ticker_by_code.get(str(row.get("cd") or ""))
+        price = row.get("nv")
+        if not ticker or price in (None, 0):
+            continue
+        fetched.append(
+            CollectedPrice(
+                ticker,
+                float(price),
+                "KRW",
+                "naver-realtime",
+                date_text,
+                [candle_row(date_text, float(price), {
+                    "open": row.get("ov"),
+                    "high": row.get("hv"),
+                    "low": row.get("lv"),
+                    "volume": row.get("aq"),
+                })] if in_session else [],
+            )
+        )
+    return fetched
+
+
+def _naver_kospi_snapshots() -> list[CollectedPrice]:
+    date_text, rows = _naver_rows("SERVICE_INDEX:KOSPI")
+    fetched: list[CollectedPrice] = []
+    for row in rows:
+        if row.get("cd") != "KOSPI" or row.get("nv") in (None, 0):
+            continue
+        price = float(row["nv"]) / 100
+        fetched.append(
+            CollectedPrice(
+                "KOSPI", price, "KRW", "naver-index", date_text,
+                # 지수는 폴링 응답이 100배 정수 — 시·고·저도 같은 배율.
+                [candle_row(date_text, price, {
+                    "open": row.get("ov"),
+                    "high": row.get("hv"),
+                    "low": row.get("lv"),
+                }, scale=0.01)],
+            )
+        )
+    return fetched
 
 
 def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPrice], list[str]]:
@@ -416,63 +490,20 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
     )
     if not ticker_by_code and not wants_kospi:
         return [], []
+    wanted = [*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])]
 
     ready, wait_seconds = source_ready("naver-realtime")
     if not ready:
         print(f"  - naver backoff active ({wait_seconds}s remaining)")
         _source_failed("naver-realtime", _backoff_reason("naver-realtime", wait_seconds))
-        return [], [*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])]
+        return [], wanted
 
     fetched: list[CollectedPrice] = []
-    found: set[str] = set()
     try:
         if ticker_by_code:
-            payload = naver_realtime(f"SERVICE_ITEM:{','.join(ticker_by_code)}")
-            result = payload.get("result") or {}
-            date_text = kr_market_date(result.get("time"))
-            for area in result.get("areas") or []:
-                for row in area.get("datas") or []:
-                    ticker = ticker_by_code.get(str(row.get("cd") or ""))
-                    price = row.get("nv")
-                    if not ticker or price in (None, 0):
-                        continue
-                    found.add(ticker)
-                    fetched.append(
-                        CollectedPrice(
-                            ticker,
-                            float(price),
-                            "KRW",
-                            "naver-realtime",
-                            date_text,
-                            [candle_row(date_text, float(price), {
-                                "open": row.get("ov"),
-                                "high": row.get("hv"),
-                                "low": row.get("lv"),
-                                "volume": row.get("aq"),
-                            })] if in_session else [],
-                        )
-                    )
+            fetched.extend(_naver_stock_snapshots(ticker_by_code, in_session))
         if wants_kospi:
-            payload = naver_realtime("SERVICE_INDEX:KOSPI")
-            result = payload.get("result") or {}
-            date_text = kr_market_date(result.get("time"))
-            for area in result.get("areas") or []:
-                for row in area.get("datas") or []:
-                    if row.get("cd") != "KOSPI" or row.get("nv") in (None, 0):
-                        continue
-                    price = float(row["nv"]) / 100
-                    found.add("KOSPI")
-                    fetched.append(
-                        CollectedPrice(
-                            "KOSPI", price, "KRW", "naver-index", date_text,
-                            # 지수는 폴링 응답이 100배 정수 — 시·고·저도 같은 배율.
-                            [candle_row(date_text, price, {
-                                "open": row.get("ov"),
-                                "high": row.get("hv"),
-                                "low": row.get("lv"),
-                            }, scale=0.01)],
-                        )
-                    )
+            fetched.extend(_naver_kospi_snapshots())
     except Exception as exc:
         try:
             delay = record_source_failure("naver-realtime", exc)
@@ -480,14 +511,12 @@ def fetch_naver_snapshots(watch: dict[str, list[str]]) -> tuple[list[CollectedPr
             delay = 60
         print(f"  x naver batch: {exc} (backoff {delay}s)")
         _source_failed("naver-realtime", exc)
-        return [], [*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])]
+        return [], wanted
     try:
         record_source_success("naver-realtime")
     except Exception as exc:
         print(f"  x Naver source state write skipped: {exc}")
-
-    wanted = {*ticker_by_code.values(), *(["KOSPI"] if wants_kospi else [])}
-    return fetched, sorted(wanted - found)
+    return fetched, sorted(set(wanted) - {item.ticker for item in fetched})
 
 
 def collect_snapshots(categories: list[str], tickers: list[str] | None = None) -> tuple[list[CollectedPrice], list[str]]:

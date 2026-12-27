@@ -452,6 +452,74 @@ def fetch_us_live_quotes(
     return fresh
 
 
+# 실시간 응답에서 일봉 기록(prices)으로 옮기는 정규장·장외 필드
+LIVE_QUOTE_FIELDS = (
+    "regular_price",
+    "regular_previous_price",
+    "regular_change",
+    "regular_change_pct",
+    "extended_price",
+    "extended_base_price",
+    "extended_change",
+    "extended_change_pct",
+    "extended_source",
+)
+
+
+def _merge_live_fields(prices: dict[str, dict], ticker: str, live: dict, market_today: str) -> dict | None:
+    """실시간 응답의 정규장·장외 필드를 prices[ticker]에 옮긴다. DB에 가격이 없는 종목은 장외가가 있을 때만
+    빈 기록을 새로 만든다. 돌려주는 값은 그 종목의 기록(없으면 None)."""
+    current = prices.get(ticker)
+    if current:
+        for key in LIVE_QUOTE_FIELDS:
+            if live.get(key) is not None:
+                current[key] = live.get(key)
+        if live.get("market_state") is not None:
+            current["extended_market_state"] = live.get("market_state")
+    elif live.get("extended_price") is not None:
+        prices[ticker] = {
+            "price": None,
+            "date": market_today,
+            "source": None,
+            "market_state": live.get("market_state"),
+            "previous_price": None,
+            "previous_date": None,
+            **{key: live.get(key) for key in LIVE_QUOTE_FIELDS},
+            "extended_market_state": live.get("market_state"),
+        }
+        current = prices[ticker]
+    return current
+
+
+def _apply_live_price(prices: dict[str, dict], ticker: str, current: dict | None, live: dict, market_today: str) -> None:
+    """실시간 가격을 현재가로 올리고, 그날 일봉이 없으면 DB 종가를 직전가로 내린다."""
+    live_price = live["price"]
+    if current:
+        regular_close = current.get("price")
+        regular_date = current.get("date")
+        if regular_date == market_today and current.get("previous_price") is not None:
+            previous_price = current.get("previous_price")
+            previous_date = current.get("previous_date")
+        else:
+            previous_price = regular_close
+            previous_date = regular_date
+        current["previous_price"] = previous_price
+        current["previous_date"] = previous_date
+        current["price"] = live_price
+        current["date"] = market_today
+        current["source"] = live.get("source") or "yf-live"
+        current["market_state"] = live.get("market_state")
+    else:
+        prices[ticker] = {
+            "price": live_price,
+            "date": market_today,
+            "source": live.get("source") or "yf-live",
+            "market_state": live.get("market_state"),
+            "previous_price": None,
+            "previous_date": None,
+        }
+
+
 def apply_us_live_prices(
     prices: dict[str, dict],
     ticker_rows: list[sqlite3.Row],
@@ -483,72 +551,10 @@ def apply_us_live_prices(
     live_quotes = fetch_us_live_quotes(us_tickers, include_extended or not regular_hours, regular_hours, pending=pending)
     market_today = datetime.now(US_EASTERN).strftime("%Y-%m-%d")
     for ticker, live in live_quotes.items():
-        current = prices.get(ticker)
-        if current:
-            for key in (
-                "regular_price",
-                "regular_previous_price",
-                "regular_change",
-                "regular_change_pct",
-                "extended_price",
-                "extended_base_price",
-                "extended_change",
-                "extended_change_pct",
-                "extended_source",
-            ):
-                if live.get(key) is not None:
-                    current[key] = live.get(key)
-            if live.get("market_state") is not None:
-                current["extended_market_state"] = live.get("market_state")
-        elif live.get("extended_price") is not None:
-            prices[ticker] = {
-                "price": None,
-                "date": market_today,
-                "source": None,
-                "market_state": live.get("market_state"),
-                "previous_price": None,
-                "previous_date": None,
-                "regular_price": live.get("regular_price"),
-                "regular_previous_price": live.get("regular_previous_price"),
-                "regular_change": live.get("regular_change"),
-                "regular_change_pct": live.get("regular_change_pct"),
-                "extended_price": live.get("extended_price"),
-                "extended_base_price": live.get("extended_base_price"),
-                "extended_change": live.get("extended_change"),
-                "extended_change_pct": live.get("extended_change_pct"),
-                "extended_source": live.get("extended_source"),
-                "extended_market_state": live.get("market_state"),
-            }
-            current = prices[ticker]
-        if not use_live:
+        current = _merge_live_fields(prices, ticker, live, market_today)
+        if not use_live or live.get("price") is None:
             continue
-        live_price = live.get("price")
-        if live_price is None:
-            continue
-        if current:
-            regular_close = current.get("price")
-            regular_date = current.get("date")
-            if regular_date == market_today and current.get("previous_price") is not None:
-                previous_price = current.get("previous_price")
-                previous_date = current.get("previous_date")
-            else:
-                previous_price = regular_close
-                previous_date = regular_date
-            current["previous_price"] = previous_price
-            current["previous_date"] = previous_date
-            current["price"] = live_price
-            current["date"] = market_today
-            current["source"] = live.get("source") or "yf-live"
-            current["market_state"] = live.get("market_state")
-        else:
-            prices[ticker] = {
-                "price": live_price,
-                "date": market_today,
-                "source": live.get("source") or "yf-live",
-                "market_state": live.get("market_state"),
-                "previous_price": None,
-                "previous_date": None,
-            }
+        _apply_live_price(prices, ticker, current, live, market_today)
         meta["live_count"] += 1
     save_extended_quotes(prices, us_tickers)
     # 정규장이 돌아가는 동안에는 되살리지 않는다 — 실시간 정규장 시세가 이미

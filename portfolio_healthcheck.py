@@ -210,12 +210,13 @@ def quote_miss_problems(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def check() -> list[str]:
-    with connect() as conn:
-        diag = load_collection_diagnostics(conn)
-        quote_misses = quote_miss_problems(conn)
-        kr_closes = kr_close_problems(conn)
-        fundamentals = [dict(row) for row in conn.execute(
+def _load_cache_rows(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """종목별 캐시 상태(펀더멘털·기술지표·실적일·배당·분할)."""
+    def rows(sql: str) -> list[dict]:
+        return [dict(row) for row in conn.execute(sql).fetchall()]
+
+    return {
+        "fundamentals": rows(
             """
             SELECT t.ticker, t.name, s.version, s.fetched_at, s.source
             FROM tickers t
@@ -223,8 +224,8 @@ def check() -> list[str]:
             WHERE t.category IN ('kr', 'overseas')
             ORDER BY t.ticker
             """
-        ).fetchall()]
-        technicals = [dict(row) for row in conn.execute(
+        ),
+        "technicals": rows(
             """
             SELECT t.ticker, s.version, s.computed_at, s.price_count
             FROM tickers t
@@ -232,16 +233,16 @@ def check() -> list[str]:
             WHERE t.category IN ('fx', 'crypto', 'overseas', 'kr', 'index')
             ORDER BY t.ticker
             """
-        ).fetchall()]
-        earnings = [dict(row) for row in conn.execute(
+        ),
+        "earnings": rows(
             """
             SELECT ticker, name, next_earnings_date, earnings_updated_at
             FROM tickers
             WHERE category IN ('kr', 'overseas')
             ORDER BY ticker
             """
-        ).fetchall()]
-        dividends = [dict(row) for row in conn.execute(
+        ),
+        "dividends": rows(
             """
             SELECT t.ticker, t.added_date, c.fetched_at, c.status
             FROM tickers t
@@ -249,8 +250,8 @@ def check() -> list[str]:
             WHERE t.category IN ('kr', 'overseas')
             ORDER BY t.ticker
             """
-        ).fetchall()]
-        splits = [dict(row) for row in conn.execute(
+        ),
+        "splits": rows(
             """
             SELECT t.ticker, t.added_date, c.fetched_at, c.status
             FROM tickers t
@@ -258,17 +259,15 @@ def check() -> list[str]:
             WHERE t.category IN ('kr', 'overseas')
             ORDER BY t.ticker
             """
-        ).fetchall()]
+        ),
+    }
 
+
+def cache_problems(cache: dict[str, list[dict]]) -> list[str]:
+    """종목별 캐시의 지연·누락 — 펀더멘털, 기술지표, 실적일, 배당, 주식분할 순."""
     problems: list[str] = []
-    errors = diag["dividend_errors"]
-    if errors:
-        tickers = ", ".join(item["ticker"] for item in errors[:8])
-        more = f" 외 {len(errors) - 8}건" if len(errors) > 8 else ""
-        problems.append(f"배당 수집 실패 {len(errors)}건: {tickers}{more}")
-
     fundamental_issues = [
-        row for row in fundamentals
+        row for row in cache["fundamentals"]
         if row["version"] != STATS_CACHE_VERSION
         or row["source"] in (None, "unknown")
         or _older_than(row["fetched_at"], MARKET_CACHE_MAX_AGE_HOURS)
@@ -277,7 +276,7 @@ def check() -> list[str]:
         problems.append(_issue_summary("펀더멘털 캐시 지연/누락", fundamental_issues))
 
     technical_issues = [
-        row for row in technicals
+        row for row in cache["technicals"]
         if row["version"] != TECHNICAL_CACHE_VERSION
         or not row["price_count"]
         or _older_than(row["computed_at"], MARKET_CACHE_MAX_AGE_HOURS)
@@ -285,19 +284,16 @@ def check() -> list[str]:
     if technical_issues:
         problems.append(_issue_summary("기술지표 캐시 지연/누락", technical_issues))
 
-    stock_earnings = [
-        row for row in earnings
-        if asset_class(row["ticker"], row["name"] or "") == "stock"
-    ]
     earnings_stale = [
-        row for row in stock_earnings
-        if _older_than(row["earnings_updated_at"], MARKET_CACHE_MAX_AGE_HOURS)
+        row for row in cache["earnings"]
+        if asset_class(row["ticker"], row["name"] or "") == "stock"
+        and _older_than(row["earnings_updated_at"], MARKET_CACHE_MAX_AGE_HOURS)
     ]
     if earnings_stale:
         problems.append(_issue_summary("실적일 조회 지연/누락", earnings_stale))
 
     dividend_stale = [
-        row for row in dividends
+        row for row in cache["dividends"]
         if not _awaiting_first_daily_run(row)
         and _older_than(row["fetched_at"], DAILY_CACHE_MAX_AGE_HOURS)
     ]
@@ -305,7 +301,7 @@ def check() -> list[str]:
         problems.append(_issue_summary("배당 캐시 지연/누락", dividend_stale))
 
     split_issues = [
-        row for row in splits
+        row for row in cache["splits"]
         if str(row["status"] or "").startswith("error:")
         or (
             not _awaiting_first_daily_run(row)
@@ -314,12 +310,22 @@ def check() -> list[str]:
     ]
     if split_issues:
         problems.append(_issue_summary("주식분할 캐시 지연/실패", split_issues))
+    return problems
 
-    stale = diag["stale_prices"]
-    if stale:
-        tickers = ", ".join(item["ticker"] for item in stale[:8])
-        more = f" 외 {len(stale) - 8}건" if len(stale) > 8 else ""
-        problems.append(f"가격 정체(4일+) {len(stale)}건: {tickers}{more}")
+
+def check() -> list[str]:
+    with connect() as conn:
+        diag = load_collection_diagnostics(conn)
+        quote_misses = quote_miss_problems(conn)
+        kr_closes = kr_close_problems(conn)
+        cache = _load_cache_rows(conn)
+
+    problems: list[str] = []
+    if diag["dividend_errors"]:
+        problems.append(_issue_summary("배당 수집 실패", diag["dividend_errors"]))
+    problems.extend(cache_problems(cache))
+    if diag["stale_prices"]:
+        problems.append(_issue_summary("가격 정체(4일+)", diag["stale_prices"]))
 
     _check_run_group(
         problems,

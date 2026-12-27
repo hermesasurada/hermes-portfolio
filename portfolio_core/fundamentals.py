@@ -504,25 +504,72 @@ def fetch_naver_fundamentals(ticker: str) -> tuple[dict, dict]:
     }, obj
 
 
+def _supplement_naver_fundamentals(conn: sqlite3.Connection, ticker: str, data: dict, raw: dict) -> None:
+    """네이버 기본 지표에 보조 원천(ETF 보수 또는 야후 info)과 업종을 더한다. 보조 원천은 실패해도 네이버 값은 살린다."""
+    try:
+        if raw.get("type") == "EF":
+            raw[NAVER_RAW_ETF_FEE_KEY] = fetch_naver_etf_total_fee(ticker)
+        else:
+            import yfinance as yf
+
+            symbol = normalize_yfinance_symbol(ticker)
+            raw[NAVER_RAW_YAHOO_KEY] = (yf.Ticker(symbol).info or {}) if symbol else {}
+    except Exception as exc:
+        print(f"[stats] supplementary fundamentals failed for {ticker}: {exc}")
+    data.update(naver_profile_metrics(raw))
+    # 한국 종목의 업종은 네이버 응답의 upJongName(KRX 업종명). 2026-10-28까지 yfinance 경로만 저장해
+    # 한국 전 종목의 섹터가 비어 있었다(증류 점수표 섹터 결측 61건).
+    store_ticker_sector(conn, ticker, naver_sector(raw))
+
+
+def _fill_yfinance_fundamentals(conn: sqlite3.Connection, ticker: str, info: dict, data: dict,
+                                meta_name: str | None, earnings_date: str | None) -> tuple[bool, str | None]:
+    """야후 info에서 해외 종목 지표를 data에 채운다. (ETF 여부, 야후 종목명)"""
+    dividend_yield = yfinance_dividend_yield(info)
+    info_name = info.get("longName") or info.get("shortName") or info.get("displayName")
+    quote_type = str(info.get("quoteType") or "").upper()
+    is_etf = quote_type == "ETF" or asset_class(ticker, info_name or meta_name or "") == "etf"
+    aum = None
+    if is_etf:
+        aum = finite_float(info.get("totalAssets"))
+        if aum is None:
+            aum = finite_float(info.get("netAssets"))
+    # yfinance는 거래통화 != 재무통화(ADR·해외기업)일 때 주당순자산
+    # (bookValue)을 잘못 환산해 P/B가 비현실적으로 폭발한다
+    # (예: ASML 1500, TSM 65). 통화 불일치/이상치는 신뢰 불가 → 공란.
+    price_to_book = normalize_pe(info.get("priceToBook"))
+    trading_ccy = info.get("currency")
+    financial_ccy = info.get("financialCurrency")
+    if price_to_book is not None and trading_ccy and financial_ccy and trading_ccy != financial_ccy:
+        price_to_book = None
+    if price_to_book is not None and price_to_book > PB_SANITY_MAX:
+        price_to_book = None
+    data.update({
+        "market_cap": finite_float(info.get("marketCap")),
+        "aum": aum,
+        "dividend_yield": finite_float(dividend_yield),
+        "trailing_pe": normalize_pe(info.get("trailingPE")),
+        "forward_pe": normalize_pe(info.get("forwardPE")),
+        "price_to_book": price_to_book,
+        "next_earnings_date": earnings_date,
+    })
+    data.update(yfinance_profile_metrics(info, _stats_fx_rates(conn)))
+    return is_etf, info_name
+
+
 def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_stale: bool = True) -> dict[str, dict]:
     earnings_by_ticker: dict[str, str | None] = {}
-    ticker_meta: dict[str, dict] = {}
+    name_by_ticker: dict[str, str] = {}
     for row in conn.execute(
         """
         SELECT ticker, next_earnings_date,
-               COALESCE(NULLIF(display_name, ''), name, ticker) AS name,
-               category, currency
+               COALESCE(NULLIF(display_name, ''), name, ticker) AS name
         FROM tickers
         WHERE ticker IS NOT NULL AND TRIM(ticker) <> ''
         """
     ).fetchall():
-        tk = row["ticker"]
-        earnings_by_ticker[tk] = row["next_earnings_date"]
-        ticker_meta[tk] = {
-            "name": row["name"] or tk,
-            "category": row["category"],
-            "currency": row["currency"],
-        }
+        earnings_by_ticker[row["ticker"]] = row["next_earnings_date"]
+        name_by_ticker[row["ticker"]] = row["name"] or row["ticker"]
     now_ts = datetime.now().timestamp()
     # Read-only API requests (refresh_stale=False) serve cached rows regardless of TTL,
     # so one query suffices instead of scanning ticker_stats_cache twice.
@@ -530,21 +577,23 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
     cached_items = load_stats_cache_items(conn, tickers, now_ts) if refresh_stale else stale_items
     result: dict[str, dict] = {}
     for ticker in tickers:
+        meta_name = name_by_ticker.get(ticker)
+        earnings_date = earnings_by_ticker.get(ticker)
         cached = cached_items.get(ticker)
         if cached:
-            cached = apply_history_dividend_yield(conn, ticker, cached, name=ticker_meta.get(ticker, {}).get("name"))
-            cached["next_earnings_date"] = earnings_by_ticker.get(ticker)
+            cached = apply_history_dividend_yield(conn, ticker, cached, name=meta_name)
+            cached["next_earnings_date"] = earnings_date
             result[ticker] = cached
             continue
         stale = stale_items.get(ticker)
         if stale:
-            stale = apply_history_dividend_yield(conn, ticker, stale, name=ticker_meta.get(ticker, {}).get("name"))
-            stale["next_earnings_date"] = earnings_by_ticker.get(ticker)
+            stale = apply_history_dividend_yield(conn, ticker, stale, name=meta_name)
+            stale["next_earnings_date"] = earnings_date
             if not refresh_stale:
                 result[ticker] = stale
                 continue
         elif not refresh_stale:
-            item = {"next_earnings_date": earnings_by_ticker.get(ticker)}
+            item = {"next_earnings_date": earnings_date}
             result[ticker] = apply_history_dividend_yield(conn, ticker, item)
             continue
         data: dict = {}
@@ -557,58 +606,14 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
                 data, raw = fetch_naver_fundamentals(ticker)
                 source = "naver"
                 fetched = True
-                # 보조 원천은 실패해도 네이버 값은 살린다.
-                try:
-                    if raw.get("type") == "EF":
-                        raw[NAVER_RAW_ETF_FEE_KEY] = fetch_naver_etf_total_fee(ticker)
-                    else:
-                        import yfinance as yf
-
-                        symbol = normalize_yfinance_symbol(ticker)
-                        raw[NAVER_RAW_YAHOO_KEY] = (yf.Ticker(symbol).info or {}) if symbol else {}
-                except Exception as exc:
-                    print(f"[stats] supplementary fundamentals failed for {ticker}: {exc}")
-                data.update(naver_profile_metrics(raw))
-                # 한국 종목의 업종은 네이버 응답의 upJongName(KRX 업종명). 2026-10-28까지 yfinance 경로만 저장해
-                # 한국 전 종목의 섹터가 비어 있었다(증류 점수표 섹터 결측 61건).
-                store_ticker_sector(conn, ticker, naver_sector(raw))
+                _supplement_naver_fundamentals(conn, ticker, data, raw)
             else:
                 symbol = normalize_yfinance_symbol(ticker)
                 if symbol:
                     import yfinance as yf
 
                     info = yf.Ticker(symbol).info or {}
-                    dividend_yield = yfinance_dividend_yield(info)
-                    info_name = info.get("longName") or info.get("shortName") or info.get("displayName")
-                    meta_name = ticker_meta.get(ticker, {}).get("name")
-                    quote_type = str(info.get("quoteType") or "").upper()
-                    is_etf = quote_type == "ETF" or asset_class(ticker, info_name or meta_name or "") == "etf"
-                    collected_etf = is_etf
-                    aum = None
-                    if is_etf:
-                        aum = finite_float(info.get("totalAssets"))
-                        if aum is None:
-                            aum = finite_float(info.get("netAssets"))
-                    # yfinance는 거래통화 != 재무통화(ADR·해외기업)일 때 주당순자산
-                    # (bookValue)을 잘못 환산해 P/B가 비현실적으로 폭발한다
-                    # (예: ASML 1500, TSM 65). 통화 불일치/이상치는 신뢰 불가 → 공란.
-                    price_to_book = normalize_pe(info.get("priceToBook"))
-                    trading_ccy = info.get("currency")
-                    financial_ccy = info.get("financialCurrency")
-                    if price_to_book is not None and trading_ccy and financial_ccy and trading_ccy != financial_ccy:
-                        price_to_book = None
-                    if price_to_book is not None and price_to_book > PB_SANITY_MAX:
-                        price_to_book = None
-                    data = {
-                        "market_cap": finite_float(info.get("marketCap")),
-                        "aum": aum,
-                        "dividend_yield": finite_float(dividend_yield),
-                        "trailing_pe": normalize_pe(info.get("trailingPE")),
-                        "forward_pe": normalize_pe(info.get("forwardPE")),
-                        "price_to_book": price_to_book,
-                        "next_earnings_date": earnings_by_ticker.get(ticker),
-                    }
-                    data.update(yfinance_profile_metrics(info, _stats_fx_rates(conn)))
+                    collected_etf, info_name = _fill_yfinance_fundamentals(conn, ticker, info, data, meta_name, earnings_date)
                     source = "yfinance"
                     raw = {"info": info}
                     fetched = True
@@ -621,10 +626,10 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
                 result[ticker] = stale
                 continue
         if fetched:
-            data["next_earnings_date"] = earnings_by_ticker.get(ticker)
+            data["next_earnings_date"] = earnings_date
             current_price = parse_number(raw.get("nowPrice")) if source == "naver" and raw else None
             data = apply_history_dividend_yield(
-                conn, ticker, data, current_price, name=ticker_meta.get(ticker, {}).get("name"),
+                conn, ticker, data, current_price, name=meta_name,
                 collected=True, etf=collected_etf,
             )
             save_stats_cache_item(conn, ticker, source, data, raw)
