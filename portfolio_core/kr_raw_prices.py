@@ -6,7 +6,8 @@ FinanceDataReader(네이버 차트)의 종가는 두 가지로 실제 종가가 
 그래서 종가만 다른 두 곳에서 받는다.
   - 네이버 일별 목록(m.stock): 과거 전체가 조정 없는 실제 가격이다. 9/14부터 개별주 종가는 여기서도 저녁 가격이지만,
     다음 거래일의 '전일 대비'가 정규장 종가 기준이라 되짚을 수 있다(다음 날이 분배락·권리락이면 기준가가 조정돼 못 쓴다).
-  - 네이버 분봉: 최근 6거래일 정도만 남는다. 15:30 봉이 정규장 종가다 — 당일 저녁에는 이것뿐이다.
+  - 네이버 분봉: 최근 6거래일 정도만 남는다. 15:30 봉이 정규장 종가다 — 당일 저녁에는 이것뿐이다. ETF는 분배락이 지나면
+    지난 분봉도 분배금만큼 깎아서 주므로(2026-12-28 21종목) ETF의 지난 날은 일별 목록에서 받는다.
 야후 원래 종가(auto_adjust=False)는 대조와 단위 맞춤에 쓴다. 분할·큰 유상증자 앞 구간은 야후가 지금 주식 단위로 바꿔
 주므로 그 배율(실제 ÷ 야후)로 나눠 같은 단위를 쓴다. 하루씩 밀린 날이 섞여 있어 야후 값을 그대로 쓰지는 않는다.
 """
@@ -209,7 +210,10 @@ def daily_kr_rows(ticker: str, recent: list[dict], stored: set[str]) -> list[dic
         if latest and session_close_pending(day):
             out.append(row)
             continue
-        close = fetch_session_close(code, day)
+        if latest or not _is_etf(ticker):
+            close = fetch_session_close(code, day)
+        else:   # ETF의 지난 분봉은 분배락 뒤 깎인 값이다. 목록 종가는 조정이 없고 ETF는 애프터마켓도 없다
+            close = fetch_listed_closes(code, day).get(day, (None, None))[0]
         if close is None:
             if not latest:
                 continue

@@ -68,6 +68,9 @@ class DailyRowTests(unittest.TestCase):
         pending = mock.patch.object(kr, "session_close_pending", return_value=False)
         self.pending = pending.start()
         self.addCleanup(pending.stop)
+        etf = mock.patch.object(kr, "_is_etf", return_value=False)
+        self.etf = etf.start()
+        self.addCleanup(etf.stop)
 
     def test_settled_rows_are_not_overwritten(self):
         stored = {row["date"] for row in self.rows} - {self.rows[2]["date"]}
@@ -76,6 +79,15 @@ class DailyRowTests(unittest.TestCase):
         self.assertTrue(all(r["close"] == 101.0 for r in out))
         self.assertEqual(out[1], {"date": self.rows[5]["date"], "close": 101.0})   # 앞 거래일은 종가만 다시 확인
         self.assertEqual(out[2]["high"], 110.0)
+
+    def test_etf_previous_day_ignores_the_distribution_adjusted_minute_bar(self):
+        # 2026-12-29 분배락 저녁: 12-28 분봉은 분배금만큼 깎여 오고(101) 일별 목록은 실제 종가(103)를 준다.
+        self.etf.return_value = True
+        previous = self.rows[5]["date"]
+        with mock.patch.object(kr, "fetch_listed_closes", return_value={previous: (103.0, 100.0)}):
+            out = kr.daily_kr_rows("069500.KS", self.rows, {row["date"] for row in self.rows})
+        self.assertEqual(out[0], {"date": previous, "close": 103.0})
+        self.assertEqual(out[1]["close"], 101.0)   # 오늘은 그대로 분봉
 
     def test_missing_session_close_is_an_error_for_traded_stocks_only(self):
         stored = {row["date"] for row in self.rows}
@@ -86,7 +98,7 @@ class DailyRowTests(unittest.TestCase):
             self.rows[-1]["volume"] = 0.0      # 거래정지
             self.assertEqual([r["close"] for r in kr.daily_kr_rows("005930.KS", self.rows, stored)], [104.0])
         self.rows[-1]["volume"] = 10.0
-        with mock.patch.object(kr, "_is_etf", return_value=True):
+        with mock.patch.object(kr, "_is_etf", return_value=True), mock.patch.object(kr, "fetch_listed_closes", return_value={}):
             self.assertEqual([r["close"] for r in kr.daily_kr_rows("475080.KS", self.rows, stored)], [104.0])
 
     def test_during_the_session_the_current_price_is_kept(self):
