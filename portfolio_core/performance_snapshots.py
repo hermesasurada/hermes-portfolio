@@ -289,7 +289,11 @@ def account_cash_balance(conn: sqlite3.Connection, account_id: int) -> dict:
     anchor = account_anchor(conn, account_id)
     if not anchor:
         return result
-    trades, flows, _opening, _currency_of, dividends = _load_ledger(conn, account_id, anchor, today_kst().isoformat())
+    today = today_kst().isoformat()
+    trades, flows, _opening, _currency_of, dividends = _load_ledger(conn, account_id, anchor, today)
+    # 내년 부담금처럼 미리 적어 둔 앞날의 입출금·거래는 그날이 되기 전까지 현금이 아니다.
+    trades = [t for t in trades if str(t["trade_date"]) <= today]
+    flows = [f for f in flows if str(f["flow_date"]) <= today]
     if not flows:
         return result
     entries = [(str(f["flow_date"]), float(f["amount"]), str(f["currency"] or "KRW").upper()) for f in flows]

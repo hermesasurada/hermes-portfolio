@@ -51,6 +51,10 @@ class CashBalanceTest(unittest.TestCase):
         self.conn.execute("INSERT INTO account_cash_flows VALUES (2, 1, '2026-03-05', -300, 'USD')")
         self.assertEqual(self.cash()["cash"], -10)
 
+    def test_future_dated_deposit_is_not_cash_yet(self):
+        self.conn.execute("INSERT INTO account_cash_flows VALUES (2, 1, '2026-03-07', 5000, 'USD')")
+        self.assertEqual(self.cash()["cash"], 290)
+
     def test_unknown_without_cash_flow_records(self):
         self.conn.execute("DELETE FROM account_cash_flows")
         self.assertIsNone(self.cash()["cash"])
