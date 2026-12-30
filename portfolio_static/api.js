@@ -56,6 +56,11 @@ function apiFetchCashFlows() {
   return fetchJson("/api/cash-flows");
 }
 
+// 계산상 현금(입출금 + 매매 + 세후 배당) — 매수 저장 확인창용. 늦으면 포기하고 저장은 막지 않는다.
+function apiFetchCashBalance(accountId) {
+  return fetchJson(`/api/cash-balance?account_id=${encodeURIComponent(accountId)}`, { signal: AbortSignal.timeout(3000) });
+}
+
 function apiSaveCashFlow(payload) {
   return postJson("/api/cash-flows", payload);
 }

@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
-from portfolio_core.cash_flows import add_cash_flow, delete_cash_flow, list_cash_flows
+from portfolio_core.cash_flows import add_cash_flow, delete_cash_flow, list_cash_flows, load_cash_balance
 from portfolio_core.company_profiles import load_company_profile
 from portfolio_core.payload_compact import compact_chart_payload, compact_performance_payload
 from portfolio_core.charts import load_account_performance, load_price_chart
@@ -685,6 +685,9 @@ class Handler(BaseHTTPRequestHandler):
         account_id = query_first(query, "account_id")
         return list_cash_flows(int(account_id) if account_id else None)
 
+    def api_cash_balance(self, query: dict[str, list[str]]) -> dict:
+        return load_cash_balance(int(query_first(query, "account_id") or 0))
+
     def post_cash_flow(self) -> dict:
         return add_cash_flow(self.read_json())
 
@@ -753,6 +756,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/account-performance": api_account_performance,
         "/api/performance/attribution": api_performance_attribution,
         "/api/cash-flows": api_cash_flows,
+        "/api/cash-balance": api_cash_balance,
         "/api/dividends": api_dividends,
         "/api/dividend-history": api_dividend_history,
         "/api/schedule": api_schedule,

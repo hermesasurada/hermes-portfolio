@@ -10,7 +10,7 @@ import math
 
 from .dates import now_kst_text, parse_iso_date
 from .db import connect, ensure_cash_flow_table
-from .performance_snapshots import rebuild_account_snapshots_in_transaction
+from .performance_snapshots import account_cash_balance, rebuild_account_snapshots_in_transaction
 
 
 def list_cash_flows(account_id: int | None = None) -> dict:
@@ -28,6 +28,15 @@ def list_cash_flows(account_id: int | None = None) -> dict:
             (int(account_id),) if account_id else (),
         ).fetchall()
     return {"cash_flows": [dict(r) for r in rows]}
+
+
+def load_cash_balance(account_id: int) -> dict:
+    """계좌의 계산상 현금(세후 배당 포함) — {account_id, currency, cash}. 읽기만 한다."""
+    with connect() as conn:
+        ensure_cash_flow_table(conn)
+        if not conn.execute("SELECT 1 FROM accounts WHERE id = ?", (account_id,)).fetchone():
+            raise ValueError("존재하지 않는 계좌입니다.")
+        return account_cash_balance(conn, account_id)
 
 
 def add_cash_flow(payload: dict) -> dict:

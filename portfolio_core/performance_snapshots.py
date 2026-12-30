@@ -258,6 +258,66 @@ def _holdings_value(positions: dict[str, float], prices: dict[str, _Series], cur
     return value, value_fixed
 
 
+def _load_ledger(conn: sqlite3.Connection, account_id: int, anchor: str, today: str):
+    """기준일 이후 원장 — (거래, 입출금, 역산 기초 포지션, 티커별 통화, 세후 배당). 평가와 현금 계산이 함께 쓴다."""
+    trades = conn.execute(
+        """
+        SELECT trade_date, ticker, side, qty, price, currency FROM transactions
+        WHERE account_id = ? AND trade_date >= ? ORDER BY trade_date, id
+        """,
+        (account_id, anchor),
+    ).fetchall()
+    flows = conn.execute(
+        "SELECT flow_date, amount, currency FROM account_cash_flows WHERE account_id = ? AND flow_date >= ? ORDER BY flow_date, id",
+        (account_id, anchor),
+    ).fetchall()
+    opening, currency_of = _opening_positions(conn, account_id, trades)
+    # 세후 배당 수입(지급일, 금액, 통화) — 평가와 같은 역산 포지션·거래로 배당락일 보유분을 센다.
+    dividends = account_dividend_payments(conn, account_id, anchor, today, opening, trades)
+    return trades, flows, opening, currency_of, dividends
+
+
+def account_cash_balance(conn: sqlite3.Connection, account_id: int) -> dict:
+    """계산상 현금(계좌통화) = 입금 − 출금 + 매도 − 매수 + 세후 배당. 매수 저장 확인창이 읽는다(2026-12-30 사용자 지시).
+
+    저장 스냅샷의 마지막 행을 쓰지 않는다: 스냅샷은 종가가 있는 날까지만 있어 오늘 날짜로 먼저 넣은
+    미국 매수가 빠지고, 외화 계좌를 날마다의 환율로 원화 환산해 남은 달러와 어긋난다. 여기서는 계좌통화가
+    아닌 금액만 그날 환율로 계좌통화로 바꾼다. 입출금 기록이 없는 계좌는 현금을 알 수 없어 None.
+    """
+    currency = _account_currency(conn, account_id)
+    result = {"account_id": account_id, "currency": currency, "cash": None}
+    anchor = account_anchor(conn, account_id)
+    if not anchor:
+        return result
+    trades, flows, _opening, _currency_of, dividends = _load_ledger(conn, account_id, anchor, today_kst().isoformat())
+    if not flows:
+        return result
+    entries = [(str(f["flow_date"]), float(f["amount"]), str(f["currency"] or "KRW").upper()) for f in flows]
+    entries += [(str(t["trade_date"]), -_signed_qty(t) * float(t["price"]), str(t["currency"] or "KRW").upper())
+                for t in trades]
+    entries += dividends
+    since = _shift_days(anchor, PRICE_WARMUP_DAYS)
+    rates: dict[str, _Series] = {}
+
+    def rate(code: str, day: str) -> float | None:
+        if code == "KRW":
+            return 1.0
+        if code not in rates:
+            rates[code] = _load_series(conn, FX_TICKER_FOR.get(code, f"{code}KRW"), since)
+        return rates[code].at(day)
+
+    cash = 0.0
+    for day, amount, code in entries:
+        if code != currency:
+            source, target = rate(code, day), rate(currency, day)
+            if not source or not target:
+                continue   # 환율을 모르는 금액은 스냅샷과 같이 뺀다
+            amount *= source / target
+        cash += amount
+    result["cash"] = round(cash, 2)
+    return result
+
+
 def build_account_series(
     conn: sqlite3.Connection,
     account_id: int,
@@ -288,21 +348,8 @@ def build_account_series(
         return series_cache[key]
 
     account_currency = _account_currency(conn, account_id)
-    trades = conn.execute(
-        """
-        SELECT trade_date, ticker, side, qty, price, currency FROM transactions
-        WHERE account_id = ? AND trade_date >= ? ORDER BY trade_date, id
-        """,
-        (account_id, anchor),
-    ).fetchall()
-    flows = conn.execute(
-        "SELECT flow_date, amount, currency FROM account_cash_flows WHERE account_id = ? AND flow_date >= ? ORDER BY flow_date, id",
-        (account_id, anchor),
-    ).fetchall()
-    opening, currency_of = _opening_positions(conn, account_id, trades)
+    trades, flows, opening, currency_of, dividends = _load_ledger(conn, account_id, anchor, today)
     prices = {ticker: load_series(ticker) for ticker in sorted(opening)}
-    # 세후 배당 수입(지급일, 금액, 통화) — 평가와 같은 역산 포지션·거래로 배당락일 보유분을 센다.
-    dividends = account_dividend_payments(conn, account_id, anchor, today, opening, trades)
     exposure = {ticker: weights for ticker, weights in (exposure or {}).items()
                 if ticker in currency_of and currency_of[ticker] == "KRW"}
     currencies = (set(currency_of.values()) | {str(f["currency"] or "KRW").upper() for f in flows}

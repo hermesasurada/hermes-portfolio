@@ -113,7 +113,28 @@ function tradeApplyLabel(enabled) {
   return enabled ? "반영" : "미반영";
 }
 
-function tradeConfirmRows(payload) {
+// 매수 확인창의 현금 두 줄(2026-12-30 사용자 지시 — 배당 포함). 모자라면 경고만 하고 저장은 막지 않는다:
+// 배당은 공시 기준 추정이고 수수료·세금이 빠져 실제 예수금과 조금 다르다. balance가 없으면 조회 실패.
+function tradeCashRows(payload, balance) {
+  if (payload.side !== "BUY") return [];
+  if (!balance) return [["현금", "계산하지 못함"]];
+  if (balance.cash == null) return [["현금", "입출금 기록 없음"]];
+  const cur = balance.currency;
+  const cashText = value => (value < 0 ? `-${money(-value, cur)}` : money(value, cur));
+  const rate = code => (code === "KRW" ? 1 : Number(data?.fx?.[code]));
+  const amount = Number(payload.qty) * Number(payload.price)
+    * (payload.currency === cur ? 1 : rate(payload.currency) / rate(cur));
+  const rows = [["현금", `${cashText(balance.cash)} <small>배당 포함 계산값</small>`, true]];
+  if (!Number.isFinite(amount)) return rows;
+  const after = balance.cash - amount;
+  if (after >= (cur === "KRW" || cur === "JPY" ? -1 : -0.01)) return [...rows, ["매수 후", cashText(after), true]];
+  const reason = balance.cash < 0
+    ? "이 매수 전부터 마이너스입니다. 빠진 입금이 있는지 확인하세요."
+    : `${money(-after, cur)} 부족합니다. 빠진 입금이 있는지 확인하세요.`;
+  return [...rows, ["매수 후", `<span class="trade-cash-short">${cashText(after)}<br>${reason}</span>`, true]];
+}
+
+function tradeConfirmRows(payload, balance = null) {
   const amount = Number(payload.qty) * Number(payload.price);
   const rows = [
     ["거래일", payload.trade_date],
@@ -126,7 +147,8 @@ function tradeConfirmRows(payload) {
     ["금액", Number.isFinite(amount) ? money(amount, payload.currency) : "-", true],
     ["통화", payload.currency],
     ["잔고", tradeApplyLabel(payload.apply_to_holdings)],
-    ...(payload.memo ? [["메모", payload.memo]] : [])
+    ...(payload.memo ? [["메모", payload.memo]] : []),
+    ...tradeCashRows(payload, balance)
   ];
   return rows.map(([key, value, isHtml]) => `
     <div class="trade-confirm-key">${esc(key)}</div>
@@ -134,7 +156,7 @@ function tradeConfirmRows(payload) {
   `).join("");
 }
 
-function confirmTradeSave(payload) {
+function confirmTradeSave(payload, balance = null) {
   const modal = document.getElementById("tradeConfirmModal");
   const body = document.getElementById("tradeConfirmBody");
   const yes = document.getElementById("tradeConfirmYes");
@@ -144,11 +166,12 @@ function confirmTradeSave(payload) {
       `${payload.trade_date} · ${tradeAccountLabel(payload.account_id)}`,
       `${payload.ticker} ${payload.name || ""}`,
       `${tradeSideLabel(payload.side)} ${tradeQtyText(payload.qty, payload.ticker)}주 @ ${unitMoney(Number(payload.price), payload.currency, payload.ticker)}`,
-      `잔고 ${tradeApplyLabel(payload.apply_to_holdings)}`
+      `잔고 ${tradeApplyLabel(payload.apply_to_holdings)}`,
+      ...tradeCashRows(payload, balance).map(([key, value]) => `${key} ${value.replace(/<[^>]+>/g, " ")}`)
     ].join("\n");
     return Promise.resolve(window.confirm(`${text}\n\n저장할까요?`));
   }
-  body.innerHTML = tradeConfirmRows(payload);
+  body.innerHTML = tradeConfirmRows(payload, balance);
   return new Promise(resolve => {
     const cleanup = result => {
       yes.removeEventListener("click", onYes);

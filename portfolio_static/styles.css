@@ -4966,6 +4966,8 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.trade-confirm-val small { color: var(--muted); font-weight: 400; }
+.trade-cash-short { color: var(--warn); }
 .trade-confirm-key:nth-last-child(-n+2),
 .trade-confirm-val:nth-last-child(-n+1) {
   border-bottom: 0;

@@ -491,7 +491,8 @@ async function submitTradeForm() {
     note: "",
     memo: document.getElementById("tradeMemo").value.trim()
   };
-  const confirmed = await confirmTradeSave(payload);
+  const balance = payload.side === "BUY" ? await apiFetchCashBalance(payload.account_id).catch(() => null) : null;
+  const confirmed = await confirmTradeSave(payload, balance);
   if (!confirmed) {
     showTradeStatus("저장 취소");
     return;

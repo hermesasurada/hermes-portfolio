@@ -53,6 +53,7 @@ for query in ("", "us_extended=1", "compact=1", "us_extended=1&compact=1", "us_e
 urls += ["/api/health", "/api/tickers", "/api/held-tickers", "/api/diagnostics", "/api/etf-universe",
          "/api/interest-watchlists", "/api/tags", "/api/schedule", "/api/cash-flows"]
 urls += [f"/api/cash-flows?account_id={a}" for a in accounts]
+urls += [f"/api/cash-balance?account_id={a}" for a in accounts]
 for i in range(0, len(tickers), 80):
     chunk = ",".join(tickers[i:i + 80])
     urls.append("/api/stats?tickers=" + chunk)
