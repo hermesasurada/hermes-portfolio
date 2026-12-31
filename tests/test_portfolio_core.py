@@ -481,6 +481,57 @@ def test_asml_interim_plus_final_dividend_year():
         conn.close()
 
 
+def test_dividend_year_stays_open_across_new_year():
+    """귀속연도가 달력 해와 어긋난 종목은 1월 1일이 지나도 회차가 찰 때까지 진행 중(2027-01-01, 맥도날드 -74%)."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE tickers (ticker TEXT PRIMARY KEY, name TEXT, currency TEXT, display_name TEXT)")
+    conn.execute("CREATE TABLE dividend_events (ticker TEXT, ex_date TEXT, record_date TEXT, pay_date TEXT, "
+                 "declaration_date TEXT, amount REAL, currency TEXT, source TEXT)")
+    conn.execute("CREATE TABLE stock_splits (ticker TEXT, split_date TEXT, ratio REAL, source TEXT)")
+    conn.execute("INSERT INTO tickers VALUES ('MCD', 'McDonald''s', 'USD', NULL), ('033780.KS', 'KT&G', 'KRW', NULL)")
+    mcd = [("2023-11-30", 1.67), ("2024-02-29", 1.67), ("2024-06-03", 1.67), ("2024-09-03", 1.67),
+           ("2024-12-02", 1.77), ("2025-03-03", 1.77), ("2025-06-02", 1.77), ("2025-09-02", 1.77),
+           ("2025-12-01", 1.86), ("2026-03-03", 1.86), ("2026-06-02", 1.86), ("2026-09-01", 1.86), ("2026-12-01", 1.93)]
+    ktng = [("2024-08-23", 1200), ("2025-02-28", 4200), ("2025-08-22", 1400), ("2026-02-27", 4600), ("2026-08-21", 2000)]
+    add = lambda ticker, currency, rows: conn.executemany(
+        "INSERT INTO dividend_events VALUES (?, ?, ?, ?, NULL, ?, ?, 'polygon')",
+        [(ticker, ex, ex, ex, amount, currency) for ex, amount in rows])
+    add("MCD", "USD", mcd)
+    add("033780.KS", "KRW", ktng)
+
+    @contextmanager
+    def fake_connect():
+        yield conn
+
+    originals = (dividend_history_module.connect, dividend_history_module._today, dividend_history_module.dividend_history_start)
+
+    def latest(ticker, today):
+        dividend_history_module._today = lambda: today
+        payload = dividend_history_module.load_dividend_history(ticker)
+        return payload["rows"][0], payload["summary"]
+
+    try:
+        dividend_history_module.connect = fake_connect
+        dividend_history_module.dividend_history_start = lambda: date(2016, 1, 1)
+        for ticker, estimate, growth in (("MCD", 7.72, 3.763), ("033780.KS", 2000 + 4600 * 2000 / 1400, 42.857)):
+            for today in (date(2026, 12, 31), date(2027, 1, 1), date(2027, 6, 30)):
+                row, summary = latest(ticker, today)
+                assert (row["year"], row["complete"], row["growth_basis"]) == (2026, False, "estimate"), (ticker, today, row)
+                assert abs(row["estimated_amount"] - estimate) < 0.01, (ticker, today, row["estimated_amount"])
+                assert abs(row["growth_pct"] - growth) < 0.01 and abs(summary["latest_growth_pct"] - growth) < 0.01
+        # 배당연도는 1년 — 첫 회차에서 1년이 지나도록 다음 회차가 없으면(배당 중단) 진행 중으로 붙들지 않는다
+        assert latest("MCD", date(2028, 1, 1))[0]["current_ytd"] is False
+        # 회차가 다 차면 완결된 연간 합계끼리 비교
+        add("MCD", "USD", [("2027-03-02", 1.93), ("2027-06-01", 1.93), ("2027-09-01", 1.93)])
+        row, _ = latest("MCD", date(2028, 1, 1))
+        assert (row["year"], row["complete"], row["growth_basis"]) == (2026, True, "annual")
+        assert abs(row["growth_pct"] - 3.763) < 0.01
+    finally:
+        dividend_history_module.connect, dividend_history_module._today, dividend_history_module.dividend_history_start = originals
+        conn.close()
+
+
 def test_dividend_history_includes_source_backed_future_payment():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row

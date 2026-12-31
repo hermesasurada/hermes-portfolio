@@ -126,7 +126,7 @@
 - DB 접근은 `with connect() as conn:`. 기본 표 DDL은 `portfolio_core/schema.sql`(`ensure_base_tables`).
 - β·β″는 같은 기준지수(한국 KODEX 200TR, 그 외 S&P 500). 국내 기준 이력이 없으면 둘 다 결측. 문구는 `format.js` `BETA_TOOLTIP`/`BETA_ADJ_TOOLTIP` 한 곳.
 - 변동성 손익비는 2026-11-22 사용자 지시로 완전 삭제(서버 계산 `risk_reward.py`·`total_return_periods`, 목록 열, 차트 지표판, 정렬·스크리닝). 다시 넣지 않는다. 옛 기술지표 캐시의 `risk_reward`·`asset_class` 키는 정리했다.
-- 배당 귀속연도는 '최근 인상월 직전' 결산월, 예외는 `FISCAL_END_MONTH_OVERRIDES`(NVDA 3, JPM 9). 일본 개별주는 야후 `lastFiscalYearEnd` 월을 그대로 쓰고 재라벨을 타지 않는다(`_japan_fiscal_end_month`, 2026-11-16 — 3월 결산이면 9월 중간+이듬해 3월 결산이 결산 연도 라벨, 캡콤 9월분 = 2027년). 오버라이드가 있으면 오버라이드 우선.
+- 배당 귀속연도는 '최근 인상월 직전' 결산월, 예외는 `FISCAL_END_MONTH_OVERRIDES`(NVDA 3, JPM 9). 일본 개별주는 야후 `lastFiscalYearEnd` 월을 그대로 쓰고 재라벨을 타지 않는다(`_japan_fiscal_end_month`, 2026-11-16 — 3월 결산이면 9월 중간+이듬해 3월 결산이 결산 연도 라벨, 캡콤 9월분 = 2027년). 오버라이드가 있으면 오버라이드 우선. **진행 중인 귀속연도**는 달력의 올해가 아니라 회차가 덜 찬 최신 귀속연도다(`_open_dividend_year`, 2027-01-01 — 해가 바뀌자 12월에 시작한 맥도날드 1회분이 완결된 한 해로 잡혀 성장률 -74%). 첫 회차에서 1년이 지나면 덜 찼어도 끝난 해로 본다.
 - 해외 배당 지급일은 StockAnalysis에서 **빈 칸만** 보강(금액 금지 — 분할 미보정). 코스닥은 `kosdaq`, 복수 종류주는 하이픈→점. 일본만 `estimated_jp_pay_date`로 추정 표시.
 
 ## 성과 스냅샷

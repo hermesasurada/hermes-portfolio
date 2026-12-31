@@ -1039,6 +1039,23 @@ def _complete_dividend_years(totals: dict, payment_counts: dict, expected_paymen
     }
 
 
+def _open_dividend_year(regular_events: list[dict], payment_counts: dict[int, int], today: date,
+                        ticker: str) -> int | None:
+    """아직 회차가 덜 찬 최신 귀속연도. 없으면 None.
+    귀속연도는 달력 해와 어긋난다(맥도날드 12월 시작, 한국 결산배당은 이듬해 봄 확정). 올해만 '진행 중'으로 보면
+    1월 1일부터 1회분이 완결된 한 해로 잡혀 성장률이 -74%로 나왔다(2027-01-01 사용자 지적).
+    배당연도는 1년이므로 첫 회차에서 1년이 지나면 덜 찼어도 끝난 해로 본다(배당 중단)."""
+    if not regular_events:
+        return None
+    latest = max(event["year"] for event in regular_events)
+    first_date = min(event["date"] for event in regular_events if event["year"] == latest)
+    if (today - first_date).days > 365:
+        return None
+    count = payment_counts.get(latest, 0)
+    frequency = _dividend_frequency(regular_events, payment_counts, latest, ticker)
+    return latest if count < max(frequency, _frequency_from_payment_count(count)) else None
+
+
 def load_dividend_history(ticker: str) -> dict:
     """배당이력 팝업 응답 — 조회 → 귀속 → 연간집계 → 파생지표 → 직렬화."""
     clean_ticker = str(ticker or "").strip().upper()
@@ -1075,8 +1092,8 @@ def load_dividend_history(ticker: str) -> dict:
     )
     annual = _aggregate_annual_dividends(events)
 
-    # 재라벨(한국·오버라이드 제외) 종목은 역년 기준이므로 active_year=올해.
-    # NVDA 등 오버라이드는 회계연도 기준 그대로.
+    # 진행 중인 귀속연도: 오버라이드(NVDA 등)는 회계연도 기준 그대로, 나머지는 올해 — 단 지난 라벨의 회차가
+    # 덜 찼으면 그 해가 아직 진행 중이다.
     is_override = symbol_upper in FISCAL_END_MONTH_OVERRIDES or company_fiscal_end is not None
     active_year = (
         _active_dividend_year(today, fiscal_end_month)
@@ -1086,6 +1103,8 @@ def load_dividend_history(ticker: str) -> dict:
     totals = {year: row["amount"] for year, row in annual.items()}
     payment_counts = {year: row["payments"] for year, row in annual.items()}
     regular_events = [event for event in events if not event.get("is_special")]
+    if not is_override and not monthly_distribution:
+        active_year = min(active_year, _open_dividend_year(regular_events, payment_counts, today, symbol) or active_year)
     frequency = 12 if monthly_distribution else _dividend_frequency(
         regular_events, payment_counts, active_year, symbol
     )

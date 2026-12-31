@@ -81,6 +81,7 @@ const modal = Object.assign(h.element({id: 'dividendsModal'}), {open: false, sho
 els.set('dividendsModal', modal);
 ctx.document.getElementById = el;
 let loads = 0;
+ctx.todayLocal = () => '2026-12-20';   // 고정하지 않으면 해가 바뀐 뒤 12월이 지난달로 접힌다
 ctx.apiFetchDividends = async () => { loads += 1; return {rows: [{ticker: 'QLD', name: 'QLD', pay_date: '2026-12-30', net_krw: 1000, currency: 'USD', target: 'Ray', account_id: '2', dividend_yield: 0.5}]}; };
 h.evaluate(ctx, "data = {members: [{name: 'Ray', accounts: [{id: '2', name: '연금저축'}]}]}");
 ctx.visibleAccounts = () => [{id: 'a1'}];
