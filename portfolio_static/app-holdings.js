@@ -446,6 +446,7 @@ function renderUsPriceControl() {
     const krNote = krActive ? ` + NXT ${krMarket.label || ""}`.trimEnd() : "";
     status.textContent = `장외${krNote} · ${toggle.checked ? "잔고 반영" : "표시만"}`;
   }
+  renderHeroBasis();   // 위에서 토글이 잠기거나 풀리면 전광판 표시도 바뀐다
 }
 
 function renderCurrencyFilter() {
@@ -784,6 +785,30 @@ function priceAsOfText(updatedAt, today = todayLocal()) {
   return `${date === today ? "" : `${date.slice(5).replace("-", "/")} `}${time} 기준`;
 }
 
+// 전광판 금액의 계산 조건(2026-12-31): 장외 시세가 평가액에 들어갔는지, 오늘 손익에 환율 변동이 들어갔는지.
+// 선택한 계좌에 해당 종목이 없거나 연장 토글이 의미 없는 때(정규장·휴장)는 그 표시를 뺀다. 계산은 바꾸지 않는다.
+function heroBasisItems(rows = filteredRows({ ignoreCurrency: true })) {
+  const items = [];
+  const toggle = document.getElementById("usExtendedToggle");
+  if (!toggle?.disabled && rows.some(isExtendedCandidateRow)) {
+    items.push(usExtendedEnabled()
+      ? { on: true, text: "연장 반영", title: "장외(프리·애프터) 시세를 평가액에 반영" }
+      : { on: false, text: "연장 표시만", title: "장외(프리·애프터) 시세는 표시만 — 평가액은 정규장 가격 기준" });
+  }
+  if (rows.some(row => row.currency && row.currency !== "KRW")) {
+    items.push(fxAdjustedEnabled()
+      ? { on: true, text: "환율 반영", title: "오늘 손익에 환율 변동을 포함(보기 설정의 환율 적용)" }
+      : { on: false, text: "환율 제외", title: "오늘 손익은 주가 변동만 — 평가액은 늘 현재 환율로 환산" });
+  }
+  return items;
+}
+function renderHeroBasis() {
+  const host = document.getElementById("heroBasis");
+  if (!host) return;
+  host.innerHTML = heroBasisItems().map(item =>
+    `<span class="hero-basis-item${item.on ? " on" : ""}" title="${esc(item.title)}">${item.text}</span>`).join("");
+}
+
 // 값은 renderAccounts와 동일 기준(보유분 고정, 표 필터 무관)으로 현재 선택 계좌 합계.
 function updateHeroSummary(byAccount, totalStats, accounts) {
   const valueEl = document.getElementById("heroValue");
@@ -810,6 +835,7 @@ function updateHeroSummary(byAccount, totalStats, accounts) {
   valueEl.setAttribute("aria-label", label);
   const asOfEl = document.getElementById("heroAsOf");
   if (asOfEl) asOfEl.textContent = priceAsOfText(data?.price_updated_at);
+  renderHeroBasis();
   valueEl.textContent = krw(value);
   const previous = value - change;
   const pct = previous > 0 ? (change / previous) * 100 : null;
@@ -1040,9 +1066,11 @@ function syncMobileFilterIndicator() {
     const visible = id => !document.getElementById(id)?.classList.contains("hidden");
     const filtered = (visible("currencySegments") && currencyFilterValue() !== "all")
       || (visible("interestSectorControl") && document.getElementById("interestSectorButton")?.classList.contains("filtering"))
-      || (visible("tagFilterControl") && document.getElementById("tagFilterButton")?.classList.contains("filtering"));
+      || (visible("tagFilterControl") && document.getElementById("tagFilterButton")?.classList.contains("filtering"))
+      || (visible("interestScreenButton") && document.getElementById("interestScreenButton")?.classList.contains("active"));
+    // 무엇이 걸렸는지는 표 위 조건 줄(renderActiveConditions)이 보여 주므로 버튼은 색만 바꾼다.
     filterButton.classList.toggle("active", Boolean(filtered));
-    filterButton.textContent = filtered ? "필터 · 적용" : "필터";
+    filterButton.setAttribute("aria-label", filtered ? "필터(적용 중)" : "필터");
   }
 }
 
@@ -1050,8 +1078,10 @@ function syncDetailTabs() {
   const showingChart = Boolean(chartTicker) || performanceChartOpen;
   const showingInterest = interestModeActive() && !showingChart;
   const showingFxInterest = showingInterest && interestGroupIsFx();
+  document.getElementById("detailToolbarTools")?.classList.toggle("list-tools", !showingChart);   // 목록일 때만 두 줄로 나눈다(CSS)
   document.getElementById("mobileFiltersToggle")?.classList.toggle("hidden", showingChart || showingFxInterest);
-  document.getElementById("tableTitle").classList.toggle("hidden", showingChart);
+  // 종목 차트의 툴바 종목명은 좁은 화면에서만 보인다(CSS). 성과는 제목 칸(performanceTitle)이 따로 있다.
+  document.getElementById("listTitle")?.classList.toggle("hidden", performanceChartOpen);
   document.getElementById("detailTableWrap").classList.toggle("hidden", showingChart || showingInterest);
   document.getElementById("interestTableWrap").classList.toggle("hidden", showingChart || !showingInterest);
   document.getElementById("chartView").classList.toggle("hidden", !showingChart);
@@ -1085,12 +1115,13 @@ function syncDetailTabs() {
   document.getElementById("performanceReturnMode")?.classList.toggle("hidden", !performanceChartOpen);
   syncDividendsPopup(showingChart || showingInterest);
   // 통계 지표 도움말 버튼은 통합 세부내역에서 노출
-  document.getElementById("fxAdjustedControl")?.classList.toggle("hidden", showingChart || showingFxInterest);
+  document.getElementById("fxAdjustedControl")?.classList.toggle("hidden", showingFxInterest);
   document.getElementById("nameFilterControl")?.classList.toggle("hidden", showingChart);
   document.getElementById("currencySegments")?.classList.toggle("hidden", showingChart || showingFxInterest);
   document.getElementById("rowCount")?.classList.toggle("hidden", showingChart);
-  document.getElementById("visibleRowsControl")?.classList.toggle("hidden", showingChart);
-  // '보유종목만' 필터는 관심목록 페이지에서만 노출(환율 그룹 제외 — FX는 보유개념 없음)
+  document.getElementById("viewSettingsControl")?.classList.toggle("hidden", showingChart);
+  if (showingChart) closeListPanels();
+  // '보유만' 필터는 관심목록 페이지에서만 노출(환율 그룹 제외 — FX는 보유개념 없음)
   document.getElementById("interestHeldControl")?.classList.toggle("hidden", !showingInterest || showingFxInterest);
   const hideAssetType = !showingInterest || !interestAssetFilterAvailable();
   document.getElementById("interestAssetTypeToggle")?.classList.toggle("hidden", hideAssetType);
@@ -1104,8 +1135,8 @@ function syncDetailTabs() {
   syncTagFilterControl();
   document.getElementById("chartNameEdit")?.classList.toggle("hidden", !chartTicker || performanceChartOpen);
   if (!chartTicker || performanceChartOpen) closeChartNameEditor();
-  // '기타'(자동 분류 가상 그룹)는 직접 추가 불가, 찐관심은 종목명 앞 별로만 추가 → 추가 폼 숨김
-  document.getElementById("interestMainItemForm")?.classList.toggle(
+  // '기타'(자동 분류 가상 그룹)는 직접 추가 불가, 찐관심은 종목명 앞 별로만 추가 → 추가 버튼 숨김
+  document.getElementById("interestAddOpen")?.classList.toggle(
     "hidden",
     showingChart || !showingInterest || showingFxInterest || Boolean(activeInterestGroup()?.fixed || activeInterestGroup()?.favorite)
   );
@@ -1189,9 +1220,12 @@ function setListRowsAuto(on) {
 // ── 열 묶음 선택(2026-11-20 디자인 재검토 05, 묶음 정의는 app-interest-columns.js) ──
 // 계좌표는 행 템플릿을 건드리지 않고, 헤더에서 잎 열의 순서를 읽어 '고른 묶음에 없는 열'을 숨기는 규칙을
 // <style> 하나에 만든다(td는 nth-child, th는 data-leaf). 관심목록은 열 정의를 걸러 그리므로 여기서 할 일이 없다.
+// 머리글은 처음 한 번만 읽는다 — 좁은 화면에서 열 순서를 바꾸면(arrangeDetailColumns) DOM 순서가 원래 열 번호와 달라진다.
+let detailLeafCache = { wrap: null, leaves: [] };
 function detailLeafColumns() {
   const wrap = document.getElementById("detailTableWrap");
   if (!wrap?.querySelectorAll) return [];
+  if (detailLeafCache.wrap === wrap && detailLeafCache.leaves.length) return detailLeafCache.leaves;
   const sub = [...wrap.querySelectorAll("thead tr.detail-col-head > th")];
   const leaves = [];
   let subIndex = 0;
@@ -1202,12 +1236,54 @@ function detailLeafColumns() {
     if (!span) { leaves.push({ th }); return; }
     for (let i = 0; i < span; i += 1) leaves.push({ th: sub[subIndex++], groupTh: th });
   });
-  return leaves.filter(leaf => leaf.th).map((leaf, index) => ({
+  const result = leaves.filter(leaf => leaf.th).map((leaf, index) => ({
     ...leaf,
     index: index + 1,
+    group: leaf.groupTh?.dataset.detailGroup || "",
+    start: leaf.th.classList.contains("group-start"),
     key: leaf.th.dataset.key || leaf.th.dataset.columnKey
       || (leaf.th.classList.contains("logo-col") ? "logo" : leaf.th.classList.contains("name-head") ? "name" : ""),
   }));
+  detailLeafCache = { wrap, leaves: result };
+  return result;
+}
+// 지금 묶음의 열 순서. 바꿀 것이 없으면(PC·'전체') null.
+function detailColumnOrder(leaves = detailLeafColumns()) {
+  const ordered = orderPresetColumns(leaves, effectiveColumnPreset("detail"), "detail");
+  return ordered === leaves ? null : ordered;
+}
+// 머리글 두 행을 그 순서로 다시 놓는다. 묶음 제목은 그 묶음 첫 열의 자리에.
+let detailHeadOrderKey = "";
+function arrangeDetailHead(leaves, order) {
+  const columns = order || leaves;
+  const key = columns.map(leaf => leaf.index).join(",");
+  if (!detailHeadOrderKey) detailHeadOrderKey = leaves.map(leaf => leaf.index).join(",");
+  if (key === detailHeadOrderKey) return;
+  detailHeadOrderKey = key;
+  const top = leaves[0].th.parentElement;
+  const sub = leaves.find(leaf => leaf.groupTh)?.th.parentElement;
+  const starts = order ? presetGroupStarts(order, leaf => leaf.start) : leaves.map(leaf => leaf.start);
+  columns.forEach((leaf, position) => {
+    if (leaf.groupTh) {
+      if (leaf.groupTh !== columns[position - 1]?.groupTh) top.append(leaf.groupTh);
+      sub.append(leaf.th);
+    } else top.append(leaf.th);
+    leaf.th.classList.toggle("group-start", starts[position]);
+  });
+}
+// 본문 행의 칸도 같은 순서로. 행 템플릿(detailRowMarkup)은 그대로 두고 그린 뒤에 옮긴다.
+function arrangeDetailRows(order) {
+  if (!order) return;
+  const starts = presetGroupStarts(order, leaf => leaf.start);
+  document.querySelectorAll("#holdings > tr").forEach(row => {
+    if (row.cells.length !== order.length) return;   // 빈 결과 안내 줄
+    const cells = [...row.cells];
+    order.forEach((leaf, position) => {
+      const cell = cells[leaf.index - 1];
+      if (starts[position] !== leaf.start) cell.classList.toggle("group-start", starts[position]);
+      row.append(cell);
+    });
+  });
 }
 // 요약 열(등락·수량·평가액…)과 거래 열은 값이 비어도 숨기지 않는다. 연장은 renderTable이 따로 다룬다.
 const DETAIL_KEEP_EMPTY_COLUMNS = new Set(["logo", "name", "display_change_pct", "extended_change_pct", "current_price",
@@ -1242,6 +1318,9 @@ function syncDetailColumnPreset(rows = []) {
   const empty = emptyDetailColumnKeys(leaves, rows);
   const hidden = leaves.filter(leaf => empty.has(leaf.key)
     || (preset !== "all" && !columnInPreset(leaf.key, preset, "detail")));
+  const order = detailColumnOrder(leaves);
+  arrangeDetailHead(leaves, order);
+  const positions = new Map((order || leaves).map((leaf, index) => [leaf, index + 1]));
   const selectors = [];
   const groups = new Map();
   leaves.forEach(leaf => {
@@ -1249,7 +1328,7 @@ function syncDetailColumnPreset(rows = []) {
     if (leaf.groupTh) groups.set(leaf.groupTh, (groups.get(leaf.groupTh) || []).concat(leaf));
   });
   hidden.forEach(leaf => {
-    selectors.push(`#detailTableWrap tbody td:nth-child(${leaf.index})`, `#detailTableWrap thead th[data-leaf="${leaf.index}"]`);
+    selectors.push(`#detailTableWrap tbody td:nth-child(${positions.get(leaf)})`, `#detailTableWrap thead th[data-leaf="${leaf.index}"]`);
   });
   // 묶음 제목(배당·추세…)은 그 아래 열이 모두 숨을 때 함께 숨긴다.
   // 일부만 숨으면 colspan을 남은 열 수로 줄인다 — 그대로 두면 제목이 옆 묶음 위로 밀린다.
@@ -1261,7 +1340,10 @@ function syncDetailColumnPreset(rows = []) {
     const span = String(Math.max(1, shown));
     if (groupTh.getAttribute("colspan") !== span) groupTh.setAttribute("colspan", span);
   });
-  const css = selectors.length ? `${selectors.join(",\n")} { display: none; }` : "";
+  // 열별 최소 폭(styles.css의 td:nth-child)은 원래 자리 기준이라, 자리가 바뀐 칸에서는 풀고 내용 폭에 맡긴다.
+  const moved = leaves.filter(leaf => positions.get(leaf) !== leaf.index).map(leaf => `#detailTableWrap tbody td:nth-child(${positions.get(leaf)})`);
+  const css = [selectors.length ? `${selectors.join(",\n")} { display: none; }` : "",
+    moved.length ? `${moved.join(",\n")} { min-width: 0; }` : ""].filter(Boolean).join("\n");
   if (style.textContent !== css) style.textContent = css;
 }
 function syncColumnPresetControl() {
@@ -1397,7 +1479,10 @@ function initColumnPresetControl() {
     }, { passive: true });
   });
   // 좁은 화면과 PC는 기본 묶음과 '요약'의 구성이 다르다 — 폭이 그 경계를 넘으면 다시 맞춘다.
-  window.matchMedia?.("(max-width: 980px)")?.addEventListener?.("change", () => renderTable());
+  window.matchMedia?.("(max-width: 980px)")?.addEventListener?.("change", () => {
+    renderTable();
+    if (document.getElementById("dividendsModal")?.open) renderDividendTable();
+  });
   syncColumnPresetControl();
 }
 
@@ -1523,12 +1608,12 @@ function syncPcFrozenColumns() {
   // 여기서 다루지 않는다 — 두 시스템이 같은 셀을 두고 겹치면 폭 변경 시
   // left 값이 어긋나는 회귀의 온상이 된다.
 
-  // 배당 표(2026-11-26 사용자 지시): 모바일은 지급일자·종목만 고정하고 계좌는 그 사이로 흘려보낸다
+  // 배당 표(2026-11-26 사용자 지시): 모바일은 지급일자·종목만 고정한다(계좌 이름은 종목 칸 둘째 줄, 2026-12-31)
   // — 세 열을 다 고정하면 375px 화면에서 고정 영역이 294px라 숫자 칸이 거의 안 보였다.
   const narrow = Boolean(window.matchMedia?.("(max-width: 980px)").matches);
   [
     ["#detailTableWrap table", [0, 1]],
-    ["#dividendTableWrap table", narrow ? [0, 2] : [0, 1, 2]]
+    ["#dividendTableWrap table", narrow ? [0, 1] : [0, 1, 2]]
   ].forEach(([selector, columns]) => {
     const table = document.querySelector(selector);
     if (!table || table.closest(".hidden")) return;
@@ -1658,7 +1743,10 @@ function renderTable() {
   syncDetailTabs();
   // 차트에서는 목록 표가 보이지 않는다. 숨은 40~234행을 다시 만들고 통계까지
   // 조회하면 초기 차트 로딩과 자동갱신만 느려지므로 목록 복귀 때 재구성한다.
-  if (chartTicker || performanceChartOpen) return;
+  if (chartTicker || performanceChartOpen) {
+    renderActiveConditions();
+    return;
+  }
   if (interestModeActive()) {
     renderInterestMainTable();
     return;
@@ -1666,6 +1754,7 @@ function renderTable() {
   const rows = applyTagFilter(statsRows(filteredRows()).map(attachConsensus).filter(row => matchesNameFilter(row)));
   syncDetailColumnPreset(rows);
   sortRows(rows, "detail");
+  renderActiveConditions();
   if (rows.some(row => row.ticker && !statsData[row.ticker])) loadStatsForRows(rows);
   // 애널리스트 컨센서스 열(2026-11-20, 관심목록과 같은 항목) — 도착하면 다시 그린다.
   loadQuotesForRows(rows.filter(consensusCandidate).map(row => row.ticker), () => renderTable());
@@ -1688,6 +1777,7 @@ function renderTable() {
   }
   document.getElementById("rowCountValue").textContent = rows.length;
   document.getElementById("holdings").innerHTML = rows.map(r => detailRowMarkup(r, hideExtendedColumn)).join("") || detailEmptyRow();
+  arrangeDetailRows(detailColumnOrder());
   // 다음 렌더의 펄스 판정용으로 현재가 스냅샷 갱신
   rows.forEach(r => {
     const priceNum = Number(r.current_price);

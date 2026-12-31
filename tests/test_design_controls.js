@@ -42,15 +42,15 @@ assert.equal(ids.mobileFiltersToggle.attrs['aria-expanded'], 'false');
 assert.equal(closed, 1);
 const sync = () => vm.runInContext('syncMobileFilterIndicator()', ctx);
 sync();
-assert.equal(ids.mobileFiltersToggle.textContent, '필터');
+assert.ok(!ids.mobileFiltersToggle.classList.contains('active'));
 currency = 'USD'; sync();
-assert.equal(ids.mobileFiltersToggle.textContent, '필터 · 적용');
+assert.ok(ids.mobileFiltersToggle.classList.contains('active'));
 ids.currencySegments.classList.add('hidden'); sync();
-assert.equal(ids.mobileFiltersToggle.textContent, '필터'); // Inapplicable controls don't mark filtered.
+assert.ok(!ids.mobileFiltersToggle.classList.contains('active')); // Inapplicable controls don't mark filtered.
 ids.interestSectorButton.classList.add('filtering'); sync();
-assert.equal(ids.mobileFiltersToggle.textContent, '필터 · 적용');
+assert.ok(ids.mobileFiltersToggle.classList.contains('active'));
 ids.interestSectorControl.classList.add('hidden'); sync();
-assert.equal(ids.mobileFiltersToggle.textContent, '필터');
+assert.ok(!ids.mobileFiltersToggle.classList.contains('active'));
 const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
 // 숨김 게이트가 되살아나면 실패한다. 삭제(×) 열은 오른쪽 sticky로 항상 닿아야 한다.
 assert.doesNotMatch(css, /watchlist-editing/);
@@ -62,7 +62,7 @@ assert.doesNotMatch(css, /change-session-note|change-with-session/);
 assert.doesNotMatch(css, /#interestTableWrap \.interest-detail-list td\[data-interest-col="2"\] \{\s*padding-right: 9px;/);
 assert.match(css, /\.pct-chip\.session-closed,\s*\.pct-chip\.session-holiday \{\s*background: transparent;\s*outline: 1px solid[^}]*outline-offset: -1px;/);
 assert.match(css, /\.pct-chip\.session-holiday \{ outline-style: dashed;/);
-assert.match(css, /\.title-tools:not\(\.filters-expanded\) :is\(#interestSectorControl, #tagFilterControl, #currencySegments\)/);
+assert.match(css, /\.title-tools:not\(\.filters-expanded\) :is\(#interestSectorControl, #tagFilterControl, #interestScreenButton, #currencySegments\)/);
 for (const file of ['index.html','state.js','app.js','app-holdings.js','styles.css']) {
   assert.doesNotMatch(fs.readFileSync(path.join(root,file),'utf8'), /showIndexes|ignoreIndexes|function indexRows\(/);
 }

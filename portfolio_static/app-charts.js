@@ -557,12 +557,14 @@ function bindPerformanceChartControls() {
     btn.addEventListener("click", () => {
       const key = btn.dataset.index;
       performanceIndexes[key] = !performanceIndexes[key];
+      savePerformanceLines();
       renderPerformanceChart(performancePayload);
     });
   });
   document.querySelectorAll(".perf-fx-toggle").forEach(btn => {
     btn.addEventListener("click", () => {
       performanceFixedFx = !performanceFixedFx;
+      savePerformanceLines();
       renderPerformanceChart(performancePayload);
     });
   });
@@ -723,6 +725,7 @@ async function openChart(ticker) {
   syncPerformanceLegendHost("");
   if (chartTicker !== cleanTicker) chartComparePayloads = [];
   chartTicker = cleanTicker;
+  scheduleReturn = null;
   // 검색 팝업의 '최근 본 종목'에 올린다.
   if (typeof rememberRecentTicker === "function") rememberRecentTicker(cleanTicker);
   discardHiddenListRowsForChart();
@@ -787,6 +790,7 @@ async function reloadPriceChartForMarketMode({ skeleton = false } = {}) {
 
 function closeChart(updateHash = true) {
   chartTicker = null;
+  scheduleReturn = null;
   chartLoadToken += 1;
   chartLoadInFlight = null;
   chartPayload = null;
@@ -805,6 +809,14 @@ function closeChart(updateHash = true) {
   restoreListScroll();
 }
 
+// '목록' 버튼·브라우저 뒤로 가기로 차트에서 나올 때. 일정 팝업에서 들어온 차트면 보던 달·위치 그대로 팝업을 다시 연다
+// (2026-12-31). 탭 전환이나 태그로 목록에 갈 때는 closeChart를 바로 불러 되살리지 않는다.
+function returnToList(updateHash = true) {
+  const back = scheduleReturn;
+  closeChart(updateHash);
+  if (back) reopenScheduleModal(back);
+}
+
 function syncChartRoute() {
   if (performanceChartFromHash()) {
     openPerformanceChart();
@@ -812,7 +824,7 @@ function syncChartRoute() {
   }
   const ticker = chartTickerFromHash();
   if (ticker) openChart(ticker);
-  else if (chartTicker || performanceChartOpen) closeChart(false);
+  else if (chartTicker || performanceChartOpen) returnToList(false);
 }
 
 // 파일 끝 로드 마커 — 파스 에러·태그 미닫힘 시 이 줄이 실행되지 않아 부트 검사에 걸린다

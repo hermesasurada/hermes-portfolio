@@ -43,9 +43,20 @@ let performanceChartOpen = false;
 let performancePayload = null;
 let performanceLoadInFlight = null;
 let performanceLoadToken = 0;
-let performanceIndexes = { SP500: true, NIKKEI225: true, NASDAQ: true, KOSPI: true, BTC: true };
+// 처음에는 계좌·고정환율·S&P 500 세 선만(2026-12-31 — 일곱 선이 겹쳐 계좌 성과가 묻혔다). 범례에서 켜고 끈 것은 기억한다.
+let performanceIndexes = { SP500: true, NIKKEI225: false, NASDAQ: false, KOSPI: false, BTC: false };
 // 성과차트 고정환율(기준일 환율) 점선 — 범례 '환율' 칩으로 켜고 끈다. 기본 켜짐.
 let performanceFixedFx = true;
+function restorePerformanceLines() {
+  let saved = null;
+  try { saved = JSON.parse(storageGet(performanceStorage.lines) || "null"); } catch { /* 저장값이 깨졌으면 기본값 */ }
+  if (!saved || typeof saved !== "object") return;
+  Object.keys(performanceIndexes).forEach(key => { if (typeof saved[key] === "boolean") performanceIndexes[key] = saved[key]; });
+  if (typeof saved.fixedFx === "boolean") performanceFixedFx = saved.fixedFx;
+}
+function savePerformanceLines() {
+  storageSet(performanceStorage.lines, JSON.stringify({ ...performanceIndexes, fixedFx: performanceFixedFx }));
+}
 let mobileAccountsCollapsed = true;
 let watchLookupResult = null;
 let watchCandidates = [];   // 회사명으로 찾은 후보(티커로 못 찾았을 때)
@@ -360,7 +371,7 @@ function initUsPriceControls() {
 
 // app-trade-controls.js loaded separately.
 // app-watchlist.js loaded separately.
-document.getElementById("chartBack").addEventListener("click", closeChart);
+document.getElementById("chartBack").addEventListener("click", () => returnToList());
 initCashFlowsModal();
 document.getElementById("performanceDetailToggle").addEventListener("change", () => {
   syncFilterToggleControls();
@@ -533,14 +544,16 @@ document.getElementById("fxAdjustedToggle").addEventListener("change", () => {
   syncFilterToggleControls();
   render();
 });
-// '보유종목만' — 기본값 미체크
+// '보유만' — 기본값 미체크
 document.getElementById("interestHeldToggle").checked = storageGet(detailStorage.interestHeldOnly) === "true";
 document.getElementById("interestHeldToggle").addEventListener("change", () => {
   storageSet(detailStorage.interestHeldOnly, String(document.getElementById("interestHeldToggle").checked));
   syncFilterToggleControls();
   render();
 });
+restorePerformanceLines();
 initListVisibleRowsControl();
+initListConditions();
 initColumnPresetControl();
 initInterestAssetTypeControl();
 initInterestScreen();

@@ -6,7 +6,7 @@ const h = require('./harness');
 const html = h.readStatic('index.html');
 const css = h.readStatic('styles.css');
 assert.doesNotMatch(html, /detail-tabs|tab-btn|data-tab=/);
-assert.match(html, /id="transactionsPopupOpen"[^>]*>거래내역<\/button>\s*(<!--[^>]*-->\s*)?<button[^>]*id="dividendsPopupOpen"[^>]*>배당<\/button>/);
+assert.match(html, /id="transactionsPopupOpen"[^>]*>거래내역<\/button>\s*(<!--[^>]*-->\s*)?<button[^>]*id="dividendsPopupOpen"[^>]*>배당내역<\/button>/);
 assert.match(html, /<dialog[^>]*id="dividendsModal"[\s\S]*?id="dividendsPopupClose"[\s\S]*?id="dividendTableWrap"[\s\S]*?id="dividendRows"[\s\S]*?<\/dialog>/);
 assert.doesNotMatch(html, /id="dividendTableWrap"[^>]*class="[^"]*hidden|class="table-wrap hidden" id="dividendTableWrap"/);
 // 모바일에서도 배당 버튼은 보인다(거래내역 버튼만 PC 전용)
@@ -14,23 +14,23 @@ for (const block of h.mediaBlocks(css, '(max-width: 980px)')) assert.doesNotMatc
 assert.doesNotMatch(css, /\.detail-tabs|\.tab-btn/);
 // 열 순서(2026-11-26): 배당율은 종목 바로 다음, 대상은 '계좌'(이름·계좌명 두 줄). 팝업 폭은 표 폭에 맞춘다.
 const heads = [...html.match(/<table class="dividend-list">[\s\S]*?<\/thead>/)[0].matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
-assert.deepEqual(heads.slice(0, 5), ['지급일자', '계좌', '종목', '배당율', '주당배당금']);
+assert.deepEqual(heads.slice(0, 5), ['지급일자', '계좌', '종목·계좌', '배당율', '주당배당금']);   // '·계좌'는 좁은 화면에서만 보인다
 assert.equal(heads.length, 15);
 assert.match(css, /\.watch-modal\.dividends-modal \{[^}]*width: fit-content;/);
 assert.match(css, /\.dividends-modal \.dividend-list \{ width: 0; min-width: 0; \}/);
 // 항목 구분: 계좌 칸 한 줄(block 금지), 실지급액 강조, 열 묶음 세로선
 assert.doesNotMatch(css, /\.dividend-owner, \.dividend-account \{ display: block/);
 assert.match(css, /td\.net-krw \{\s*font-weight: 700;/);
-assert.match(css, /:is\(:nth-child\(4\), :nth-child\(7\), :nth-child\(12\), :nth-child\(13\)\) \{\s*border-left: 1px solid var\(--line\);/);
+assert.match(css, /:is\(\[data-dcol="yield"\], \[data-dcol="gross"\], \[data-dcol="net-krw"\], \[data-dcol="growth"\]\) \{\s*border-left: 1px solid var\(--line\);/);
 // 세로선 앞 칸(수량·환율·실지급액)은 숫자가 선에 붙지 않게 오른쪽 여백을 더 준다
-assert.match(css, /#dividendTableWrap \.dividend-list :is\(th, td:not\(\[colspan\]\)\):is\(:nth-child\(6\), :nth-child\(11\), :nth-child\(12\)\) \{\s*padding-right: 10px;/);
+assert.match(css, /#dividendTableWrap \.dividend-list :is\(th, td\):is\(\[data-dcol="qty"\], \[data-dcol="fx"\], \[data-dcol="net-krw"\]\) \{\s*padding-right: 10px;/);
 
 // 모바일 고정 영역(2026-11-26): 지급일자·종목만 고정, 계좌는 흘려보낸다. 종목 칸도 좁힌다.
-assert.match(h.readStatic('app-holdings.js'), /\["#dividendTableWrap table", narrow \? \[0, 2\] : \[0, 1, 2\]\]/);
-assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(3\) \{\s*width: 116px;/.test(block.text)));
+assert.match(h.readStatic('app-holdings.js'), /\["#dividendTableWrap table", narrow \? \[0, 1\] : \[0, 1, 2\]\]/);
+assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td\[data-dcol="name"\] \{\s*width: 116px;/.test(block.text)));
 // 계좌 칸은 이름만(2026-12-05) — 가장 긴 이름에 맞춘 폭. 넓히면 종목명과 벌어진다
-assert.match(h.withoutMediaBlocks(css, '(max-width: 980px)'), /\.dividend-list td:nth-child\(2\) \{\s*text-align: left;\s*width: 52px;/);
-assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list td:nth-child\(2\) \{\s*width: 52px;/.test(block.text)));
+assert.match(h.withoutMediaBlocks(css, '(max-width: 980px)'), /\.dividend-list td\[data-dcol="target"\] \{\s*text-align: left;\s*width: 52px;/);
+assert.ok(h.mediaBlocks(css, '(max-width: 980px)').some(block => /\.dividend-list \[data-dcol="target"\] \{ display: none; \}/.test(block.text)));
 assert.doesNotMatch(css, /\.dividend-account/);
 // 필터(2026-12-05): 팝업 머리에 이름·통화 버튼 묶음
 assert.match(html, /id="dividendsPopupClose"/);
@@ -51,6 +51,14 @@ assert.match(html, /id="dividendFilters"[\s\S]*?id="dividendOwnerSegments"[\s\S]
   const bands = body.innerHTML.split('<tr').filter(tr => /dividend-(paid|upcoming)-row/.test(tr))
     .map(tr => (tr.match(/<td[^>]*>[\s\S]*?data-chart-ticker="(\w)"/)?.[1] || '+') + (tr.includes('dividend-band') ? '*' : ''));
   assert.deepEqual(bands, ['A', '+', 'B*', 'C', 'D']);
+  // 모든 줄의 칸 이름표가 PC 열 순서와 같아야 좁은 화면에서 옮길 수 있다. 좁은 화면은 지급일·종목·실지급액·주당배당이 먼저.
+  const order = [...h.evaluate(c, 'DIVIDEND_COLUMNS')];
+  body.innerHTML.split('<tr').filter(tr => /dividend-(paid|upcoming)-row/.test(tr))
+    .forEach(tr => assert.deepEqual([...tr.matchAll(/data-dcol="([^"]+)"/g)].map(m => m[1]), order));
+  assert.deepEqual([...html.slice(html.indexOf('<table class="dividend-list">')).matchAll(/<th data-dcol="([^"]+)"/g)].map(m => m[1]), order);
+  const mobile = [...h.evaluate(c, 'DIVIDEND_MOBILE_COLUMNS')];
+  assert.deepEqual(mobile.slice(0, 4), ['pay', 'name', 'net-krw', 'amount']);
+  assert.deepEqual([...mobile].sort(), [...order].sort());
 }
 
 // 수량은 소수점 없이 반올림, 금액·세율·환율은 자릿수 고정(2026-12-05 사용자 지시 — 소수점이 세로로 맞게)
@@ -62,7 +70,7 @@ assert.match(html, /id="dividendFilters"[\s\S]*?id="dividendOwnerSegments"[\s\S]
   assert.equal(c.dividendTableMoneyText(48694, 'KRW'), '₩48,694');
   assert.equal(c.dividendTableFxText(1316.4), '1,316.4');
   assert.equal(c.dividendTableFxText(1318), '1,318.0');
-  assert.match(css, /\.dividend-list th:nth-child\(5\),[\s\S]*?\.dividend-list th:nth-child\(11\) \{\s*text-align: right;/);
+  assert.match(css, /\.dividend-list th\[data-dcol="amount"\],[\s\S]*?\.dividend-list th\[data-dcol="fx"\] \{\s*text-align: right;/);
 }
 
 // ── 동작 ──

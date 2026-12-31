@@ -19,7 +19,7 @@ assert.deepEqual(extra, [], `단계에 없는 글자 크기: ${extra.join(', ')}
 
 // 좁은 화면 분기점 4단계: 345(로고 숨김) · 480(상단 아이콘 버튼) · 700(팝업·표 압축) · 980(한 단 배치).
 const breakpoints = used(/@media[^{]*\(max-width:\s*(\d+)px\)/g);
-assert.deepEqual(breakpoints, ['345', '480', '700', '980', '1599'], `좁은 화면 분기점: ${breakpoints}`);   // 1599는 PC 도구 줄 전용(min-width: 981px와 함께)
+assert.deepEqual(breakpoints, ['345', '480', '700', '980'], `좁은 화면 분기점: ${breakpoints}`);
 const minWidths = used(/@media[^{]*\(min-width:\s*(\d+)px\)/g);
 assert.deepEqual(minWidths, ['981'], `PC 분기점: ${minWidths}`);
 console.log('style steps ok');

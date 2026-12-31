@@ -196,7 +196,7 @@ const COLUMN_PRESETS = [
   // 요약·기술은 한 묶음(2026-12-04 사용자 지시) — 예전 '기술' 열(52주·RSI·BB·이평 거리)이 요약 뒤에 붙는다.
   { key: "summary", label: "요약·기술" },
   { key: "value", label: "밸류" },
-  { key: "dividend", label: "배당" },
+  { key: "dividend", label: "배당지표" },
   { key: "perf", label: "수익률" },
   { key: "trend", label: "추세·위험" },
   { key: "fund", label: "재무" },
@@ -225,6 +225,47 @@ const COLUMN_PRESET_INTEREST_GROUPS = {
   fund: ["profitability", "growth", "finance", "short-interest", "ownership"],
   consensus: ["consensus"],
 };
+
+// 좁은 화면은 묶음마다 먼저 볼 지표를 종목명 바로 다음에 둔다(2026-12-31 화면 점검) — 예전엔 어느 묶음이든
+// 등락·현재단가가 앞을 차지해 정작 고른 지표가 화면 끝에 걸렸다. 열은 빼지 않고 순서만 바꾼다. PC(전체)는 그대로.
+const COLUMN_PRESET_LEAD = {
+  summary: ["display_change_pct", "current_price"],
+  value: ["trailing_pe", "forward_pe", "price_to_book"],
+  dividend: ["dividend_yield", "dividend_growth_5y"],
+  perf: ["perf_1w", "perf_1m", "perf_3m"],
+  trend: ["beta_adj", "beta"],
+  fund: ["return_on_equity", "operating_margin"],
+  consensus: ["upside_pct", "target_price"],
+};
+const COLUMN_PRESET_FIRST = ["logo", "name"];                    // 틀고정 열
+const COLUMN_PRESET_QUOTE = ["display_change_pct", "current_price"];   // 묶음 지표 다음으로 보내는 시세 열
+const COLUMN_PRESET_TAIL = ["added_date", "trade", "delete"];
+// columns: [{key, group}] → 같은 원소를 새 순서로. 묶음 안 열은 늘 붙어 있어야 묶음 제목(colspan)이 맞는다 —
+// 그래서 고른 묶음의 열을 먼저 모으고, 숨는 열은 뒤로 보낸다.
+function orderPresetColumns(columns, preset, table = "detail") {
+  const lead = COLUMN_PRESET_LEAD[preset];
+  if (!lead) return columns;
+  const rank = column => {
+    if (COLUMN_PRESET_FIRST.includes(column.key)) return 0;
+    if (lead.includes(column.key)) return 1 + lead.indexOf(column.key) / 10;
+    if (COLUMN_PRESET_TAIL.includes(column.key)) return 5;
+    if (COLUMN_PRESET_QUOTE.includes(column.key)) return 3;
+    return columnInPreset(column.key, preset, table, column.group || "") ? 2 : 4;
+  };
+  return columns.map((column, index) => ({ column, index, rank: rank(column) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(item => item.column);
+}
+// 세로선(.group-start)은 묶음의 첫 열에만 — 순서를 바꾸면 묶음 가운데로 들어온 옛 첫 열의 선을 지운다.
+function presetGroupStarts(columns, startsByDefault) {
+  const seen = new Set();
+  return columns.map(column => {
+    if (!column.group) return startsByDefault(column) || column.key === "display_change_pct";
+    const first = !seen.has(column.group);
+    seen.add(column.group);
+    return first;
+  });
+}
 
 function columnPresetOptions(table) {
   return COLUMN_PRESETS.filter(preset => !preset.tables || preset.tables.includes(table));
@@ -290,11 +331,17 @@ const INTEREST_STAR_ONLY_WIDTH = 44;
 
 function visibleInterestColumns(rows, isIndexGroup = false, {starOnly = false} = {}) {
   const preset = effectiveColumnPreset("interest");
-  return INTEREST_COLUMNS.filter(column => column.always || (
+  const columns = INTEREST_COLUMNS.filter(column => column.always || (
     !(isIndexGroup && column.key === "extended_change_pct")
     && columnInPreset(column.key, preset, "interest", column.group)
     && rows.some(row => hasInterestColumnValue(row, column.key))
   )).map(column => starOnly && column.key === "delete" ? {...column, width: INTEREST_STAR_ONLY_WIDTH} : column);
+  const ordered = orderPresetColumns(columns, preset, "interest");
+  if (ordered === columns) return columns;
+  const hasStart = text => /(^| )group-start( |$)/.test(text || "");
+  const setStart = (text, on) => [...String(text || "").split(" ").filter(name => name && name !== "group-start"), ...(on ? ["group-start"] : [])].join(" ");
+  const starts = presetGroupStarts(ordered, column => hasStart(column.headClass));
+  return ordered.map((column, index) => ({ ...column, headClass: setStart(column.headClass, starts[index]), cellClass: setStart(column.cellClass, starts[index]) }));
 }
 
 function interestColumnAttributes(column) {

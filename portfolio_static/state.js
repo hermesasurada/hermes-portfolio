@@ -40,6 +40,9 @@ const layoutStorage = {
 const transactionStorage = {
   showHidden: "portfolio.transactions.showHidden"
 };
+const performanceStorage = {
+  lines: "portfolio.performance.lines"   // 켜 둔 비교선(지수 키 + fixedFx, 2026-12-31)
+};
 const heroSummaryStorage = {
   page: "portfolio.heroSummary.page"
 };

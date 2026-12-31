@@ -5,8 +5,8 @@ const ctx = h.loadScripts(h.createContext());
 const run = code => h.plain(h.evaluate(ctx, code));
 
 // 선택지: 계좌표도 관심목록과 같은 묶음(2026-11-20부터 재무·컨센서스 열이 있다).
-assert.deepEqual(run('columnPresetOptions("detail").map(p => p.label)'), ['전체', '요약·기술', '밸류', '배당', '수익률', '추세·위험', '재무', '컨센서스']);
-assert.deepEqual(run('columnPresetOptions("interest").map(p => p.label)'), ['전체', '요약·기술', '밸류', '배당', '수익률', '추세·위험', '재무', '컨센서스']);
+assert.deepEqual(run('columnPresetOptions("detail").map(p => p.label)'), ['전체', '요약·기술', '밸류', '배당지표', '수익률', '추세·위험', '재무', '컨센서스']);
+assert.deepEqual(run('columnPresetOptions("interest").map(p => p.label)'), ['전체', '요약·기술', '밸류', '배당지표', '수익률', '추세·위험', '재무', '컨센서스']);
 
 // 종목·등락·현재가는 어느 묶음에서나 보인다. '전체'는 아무것도 숨기지 않는다.
 for (const preset of ['summary', 'value', 'dividend', 'perf', 'trend']) {
@@ -69,7 +69,7 @@ assert.equal(run('effectiveColumnPreset("detail", false)'), 'all');
 assert.deepEqual(run('columnPresetNavOptions("detail").map(p => p.key)'), ['summary', 'value', 'dividend', 'perf', 'trend', 'fund', 'consensus']);
 ctx.window.matchMedia = () => ({ matches: true, addEventListener() {} });
 const row = '{ticker: "AAA", dividend_yield: 2, perf_1y: 10, rsi_day: 40, trailing_pe: 12, extended_change_pct: 1}';
-assert.deepEqual(run(`visibleInterestColumns([${row}]).map(c => c.key)`), ['logo', 'name', 'display_change_pct', 'current_price', 'dividend_yield', 'added_date', 'delete']);
+assert.deepEqual(run(`visibleInterestColumns([${row}]).map(c => c.key)`), ['logo', 'name', 'dividend_yield', 'display_change_pct', 'current_price', 'added_date', 'delete']);
 h.evaluate(ctx, 'setColumnPreset("interest", "all")');
 assert.ok(run(`visibleInterestColumns([${row}]).map(c => c.key)`).includes('perf_1y'));
 
@@ -91,3 +91,25 @@ assert.deepEqual(run(`[...emptyDetailColumnKeys(${leaves}, ${etfRows})]`), ['tra
 assert.deepEqual(run(`[...emptyDetailColumnKeys(${leaves}, [])]`), []);
 h.evaluate(ctx, 'statsData = {}; quoteFetchedTickers = new Set()');
 console.log('column presets ok');
+
+// 좁은 화면의 묶음별 열 순서(2026-12-31): 먼저 볼 지표가 종목명 바로 뒤, 시세 열은 묶음 지표 뒤. 열은 하나도 빠지지 않는다.
+{
+  const lead = { summary: ['display_change_pct', 'current_price'], value: ['trailing_pe', 'forward_pe', 'price_to_book'],
+    dividend: ['dividend_yield', 'dividend_growth_5y'], perf: ['perf_1w', 'perf_1m', 'perf_3m'], trend: ['beta_adj'],
+    fund: ['return_on_equity', 'operating_margin'], consensus: ['upside_pct', 'target_price'] };
+  for (const [preset, keys] of Object.entries(lead)) {
+    ctx.__preset = preset;
+    const ordered = run('orderPresetColumns(INTEREST_COLUMNS, __preset, "interest")');
+    assert.deepEqual(ordered.slice(0, 2 + keys.length).map(c => c.key), ['logo', 'name', ...keys], preset);
+    assert.equal(ordered.length, run('INTEREST_COLUMNS.length'), preset);
+    assert.equal(new Set(ordered.map(c => c.key)).size, ordered.length, preset);
+    // 묶음 제목(colspan)이 맞으려면 보이는 열에서 같은 묶음이 붙어 있어야 한다
+    const groups = run('orderPresetColumns(INTEREST_COLUMNS, __preset, "interest").filter(c => columnInPreset(c.key, __preset, "interest", c.group || "")).map(c => c.group || "")');
+    const runs = [...groups].filter((g, i) => g && g !== groups[i - 1]);
+    assert.equal(new Set(runs).size, runs.length, `${preset}: ${runs}`);
+    // 세로선은 묶음마다 첫 열 하나뿐
+    const starts = run('(() => { const o = orderPresetColumns(INTEREST_COLUMNS, __preset, "interest"); const s = presetGroupStarts(o, c => /group-start/.test(c.headClass)); return o.map((c, i) => s[i] ? c.group : "").filter(Boolean); })()');
+    assert.equal(new Set(starts).size, starts.length, preset);
+  }
+  assert.ok(run('orderPresetColumns(INTEREST_COLUMNS, "all", "interest") === INTEREST_COLUMNS'), 'PC(전체)는 순서를 건드리지 않는다');
+}

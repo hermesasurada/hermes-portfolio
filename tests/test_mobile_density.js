@@ -13,14 +13,13 @@ assert.doesNotMatch(mobile, /\.interest-group \{ min-height: 36px/);
 assert.match(mobile, /main \{\s*padding: 10px 8px 32px;/);
 assert.match(mobile, /#nameFilterControl \{ flex: 1 1 90px;/);   // 150px면 필터 버튼이 셋째 줄로 밀린다
 
-// 'rows'는 PC에서만. 값은 rowCountValue에 쓰고 단위는 CSS로 숨긴다
-assert.match(html, /id="rowCount"><span id="rowCountValue">0<\/span><span class="row-count-unit"> rows<\/span>/);
-assert.match(mobile, /\.row-count-unit \{ display: none; \}/);
+// 종목 수는 제목 옆 '47종목'(2026-12-31)
+assert.match(html, /id="listTitle"><strong id="tableTitle">전체<\/strong><span id="rowCount"><span id="rowCountValue">0<\/span>종목<\/span><\/span>/);
 for (const file of ['app-tabs.js', 'app-holdings.js', 'app-interest-watchlists.js']) {
   assert.doesNotMatch(h.readStatic(file), /getElementById\("rowCount"\)\.textContent/, file);
 }
-// 추가·일괄 버튼 글자가 세로로 꺾이지 않는다
-assert.match(mobile, /\.interest-main-form button \{ flex: 0 0 auto;[^}]*white-space: nowrap;/);
+// 추가 버튼 글자가 세로로 꺾이지 않는다
+assert.match(css, /\.interest-main-form button \{ flex: 0 0 auto;[^}]*white-space: nowrap;/);
 // 모바일 헤더 한 줄: 버전·도움말을 빼고 제목은 남긴다. 폰 폭(480px 이하)은 메뉴를 아이콘으로, 전부 오른쪽 정렬
 assert.match(mobile, /\.help-icon-btn \{ display: none; \}/);
 const phone = h.mediaBlocks(css, '(max-width: 480px)').map(block => block.text).join('\n');

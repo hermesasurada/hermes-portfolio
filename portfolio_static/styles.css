@@ -1241,37 +1241,10 @@ a.hero-index-item:focus-visible { outline: 2px solid var(--focus); outline-offse
   line-height: 1.45;
   text-align: center;
 }
-.interest-main-form {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-}
-.interest-main-form input {
-  width: 190px;
-  height: 30px;
-  padding: 0 9px;
-  font-size: 12px;
-}
-.interest-main-form button {
-  height: 30px;
-  padding: 0 12px;
-  border-color: var(--brand);
-  background: var(--brand);
-  color: var(--on-accent);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.interest-main-form .interest-bulk-open {
-  border-color: var(--line);
-  background: var(--surface-2);
-  color: var(--ink);
-}
-.interest-main-form .interest-bulk-open:hover {
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  color: var(--brand);
-}
+/* 종목 추가 팝업의 개별 추가 줄(2026-12-31 도구 줄에서 옮김) */
+.interest-main-form { display: flex; align-items: center; gap: 6px; }
+.interest-main-form input { flex: 1 1 auto; width: auto; min-width: 0; }
+.interest-main-form button { flex: 0 0 auto; padding: 0 14px; font-weight: 600; white-space: nowrap; }
 .interest-main-status {
   color: var(--muted);
   font-size: 11px;
@@ -1810,78 +1783,78 @@ th:first-child, td:first-child { text-align: left; }
   width: 72px;
 }
 /* 계좌 칸은 이름만(2026-12-05) — 가장 긴 'Claire'(35px)에 여백만 더한 폭. 넓히면 종목명과 벌어진다 */
-.dividend-list th:nth-child(2),
-.dividend-list td:nth-child(2) {
+.dividend-list th[data-dcol="target"],
+.dividend-list td[data-dcol="target"] {
   text-align: left;
   width: 52px;
 }
 /* 종목 칸 = 로고(20px+간격 6px) + 종목명 — 로고를 넣으며 그만큼 넓혔다(2026-12-05) */
-.dividend-list th:nth-child(3),
-.dividend-list td:nth-child(3) {
+.dividend-list th[data-dcol="name"],
+.dividend-list td[data-dcol="name"] {
   text-align: left;
   width: 198px;
 }
 /* 배당율 칩(2026-12-05): 가장 넓은 '14.00%' 칩 52px + 좌우 여백 */
-.dividend-list th:nth-child(4),
-.dividend-list td:nth-child(4) {
+.dividend-list th[data-dcol="yield"],
+.dividend-list td[data-dcol="yield"] {
   width: 68px;
 }
-.dividend-list th:nth-child(5),
-.dividend-list td:nth-child(5) {
+.dividend-list th[data-dcol="amount"],
+.dividend-list td[data-dcol="amount"] {
   width: 76px;
 }
-.dividend-list th:nth-child(6),
-.dividend-list td:nth-child(6) {
+.dividend-list th[data-dcol="qty"],
+.dividend-list td[data-dcol="qty"] {
   width: 56px;
 }
-.dividend-list th:nth-child(7),
-.dividend-list td:nth-child(7) {
+.dividend-list th[data-dcol="gross"],
+.dividend-list td[data-dcol="gross"] {
   width: 84px;
 }
-.dividend-list th:nth-child(8),
-.dividend-list td:nth-child(8) {
+.dividend-list th[data-dcol="tax"],
+.dividend-list td[data-dcol="tax"] {
   width: 76px;
 }
-.dividend-list th:nth-child(9),
-.dividend-list td:nth-child(9) {
+.dividend-list th[data-dcol="tax-rate"],
+.dividend-list td[data-dcol="tax-rate"] {
   width: 56px;
 }
-.dividend-list th:nth-child(10),
-.dividend-list td:nth-child(10) {
+.dividend-list th[data-dcol="net"],
+.dividend-list td[data-dcol="net"] {
   width: 84px;
 }
-.dividend-list th:nth-child(11),
-.dividend-list td:nth-child(11) {
+.dividend-list th[data-dcol="fx"],
+.dividend-list td[data-dcol="fx"] {
   width: 80px;
 }
-.dividend-list th:nth-child(12),
-.dividend-list td:nth-child(12) {
+.dividend-list th[data-dcol="net-krw"],
+.dividend-list td[data-dcol="net-krw"] {
   width: 84px;
 }
-.dividend-list th:nth-child(13),
-.dividend-list td:nth-child(13) {
+.dividend-list th[data-dcol="growth"],
+.dividend-list td[data-dcol="growth"] {
   width: 76px;
 }
-.dividend-list th:nth-child(14),
-.dividend-list td:nth-child(14) {
+.dividend-list th[data-dcol="ex"],
+.dividend-list td[data-dcol="ex"] {
   text-align: center;
   width: 66px;
 }
-.dividend-list th:nth-child(15),
-.dividend-list td:nth-child(15) {
+.dividend-list th[data-dcol="detail"],
+.dividend-list td[data-dcol="detail"] {
   width: 50px;
 }
 /* 계좌→종목, 종목→배당율 경계는 촘촘하게 유지 */
-.dividend-list th:nth-child(2),
-.dividend-list td:nth-child(2),
-.dividend-list th:nth-child(3),
-.dividend-list td:nth-child(3) {
+.dividend-list th[data-dcol="target"],
+.dividend-list td[data-dcol="target"],
+.dividend-list th[data-dcol="name"],
+.dividend-list td[data-dcol="name"] {
   padding-right: 5px;
 }
-.dividend-list th:nth-child(3),
-.dividend-list td:nth-child(3),
-.dividend-list th:nth-child(4),
-.dividend-list td:nth-child(4) {
+.dividend-list th[data-dcol="name"],
+.dividend-list td[data-dcol="name"],
+.dividend-list th[data-dcol="yield"],
+.dividend-list td[data-dcol="yield"] {
   padding-left: 5px;
 }
 
@@ -1892,6 +1865,7 @@ th:first-child, td:first-child { text-align: left; }
   text-overflow: ellipsis;
 }
 .dividend-owner { color: var(--ink); font-weight: 600; }
+.dividend-name-target, .dividend-head-target { display: none; }   /* 좁은 화면에서만: 종목명 아래 계좌 이름 */
 .dividend-name {
   max-width: 0;
   overflow: hidden;
@@ -2096,24 +2070,24 @@ tr.dividend-month-row:hover td {
 /* 세전~실지급액 폭(2026-12-05 사용자 지적 '간격이 너무 타이트'): 가장 넓은 값(₩140,634 59px·₩65,896 52px·1,316.4 52px·
    15.00 37px)에 좌우 여백 + 숫자 사이 12px 이상을 더했다. 값 자릿수가 늘면 다시 잴 것.
    숫자 열 머리글은 값과 같이 오른쪽 정렬 — 예전엔 수량·세전·세율·환율 머리글만 가운데라 열이 비뚤어 보였다. */
-.dividend-list th:nth-child(5),
-.dividend-list th:nth-child(6),
-.dividend-list th:nth-child(7),
-.dividend-list th:nth-child(9),
-.dividend-list th:nth-child(11) {
+.dividend-list th[data-dcol="amount"],
+.dividend-list th[data-dcol="qty"],
+.dividend-list th[data-dcol="gross"],
+.dividend-list th[data-dcol="tax-rate"],
+.dividend-list th[data-dcol="fx"] {
   text-align: right;
 }
 /* 세금·세후·실지급액·배당율·5년 성장 */
-.dividend-list th:nth-child(4),
-.dividend-list th:nth-child(8),
-.dividend-list th:nth-child(10),
-.dividend-list th:nth-child(12),
-.dividend-list th:nth-child(13),
-.dividend-list td:nth-child(4),
-.dividend-list td:nth-child(8),
-.dividend-list td:nth-child(10),
-.dividend-list td:nth-child(12),
-.dividend-list td:nth-child(13) {
+.dividend-list th[data-dcol="yield"],
+.dividend-list th[data-dcol="tax"],
+.dividend-list th[data-dcol="net"],
+.dividend-list th[data-dcol="net-krw"],
+.dividend-list th[data-dcol="growth"],
+.dividend-list td[data-dcol="yield"],
+.dividend-list td[data-dcol="tax"],
+.dividend-list td[data-dcol="net"],
+.dividend-list td[data-dcol="net-krw"],
+.dividend-list td[data-dcol="growth"] {
   text-align: right;
 }
 /* 컬럼 폭은 --col-scale로 한 번에 줄인다(기본 1 = 데스크톱 원래 폭).
@@ -5822,10 +5796,8 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
 .interest-group.active .interest-group-select::after { opacity: 1; }
 .interest-group-icon, .interest-group.active .interest-group-icon { background: transparent; }
 .interest-count, .interest-group.active .interest-count { background: transparent; }
-.interest-main-form { padding: 8px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .title-tools { width: 100%; }
-#rowCount { margin-left: auto; background: transparent; font-family: var(--chart-num-font); font-weight: 400; }
-.row-count-unit { white-space: pre; }   /* 플렉스 항목 맨 앞 공백이 사라져 '45rows'가 되지 않게 */
+#rowCount { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .currency-filter-control, .filter-toggle-control { height: 30px; }
 .filter-toggle-control { border: 1px solid var(--line) !important; }
 .filter-toggle-control.enabled { border-color: var(--brand) !important; }
@@ -5863,8 +5835,7 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
 @media (max-width: 980px) {
   .mobile-filters-toggle { display: inline-flex; align-items: center; height: 32px; font-size: 12px; }
   .mobile-filters-toggle[aria-expanded="true"], .mobile-filters-toggle.active { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); }
-  .title-tools:not(.filters-expanded) :is(#interestSectorControl, #tagFilterControl, #currencySegments) { display: none; }
-  .title-tools { gap: 8px; }
+  .title-tools:not(.filters-expanded) :is(#interestSectorControl, #tagFilterControl, #interestScreenButton, #currencySegments) { display: none; }
   #nameFilterControl { flex: 1 1 90px; height: 32px; }
   #nameFilterControl input { width: 100%; font-size: 12px; }
   .interest-group > .interest-icon-btn, .interest-drag-handle { min-height: 32px; }
@@ -6103,16 +6074,16 @@ tr.skeleton-row td { border-bottom: 1px solid var(--line); }
   .dividend-list {
     min-width: 910px;
   }
-  .dividend-list th:nth-child(3),
-  .dividend-list td:nth-child(3) {
+  .dividend-list th[data-dcol="name"],
+  .dividend-list td[data-dcol="name"] {
     width: 116px;
     max-width: 116px;
   }
-  .dividend-list th:nth-child(2),
-  .dividend-list td:nth-child(2) {
-    width: 52px;
-  }
-  /* 고정 영역 = 지급일자 + 종목(계좌는 스크롤되며 그 밑으로 들어간다, syncPcFrozenColumns) */
+  /* 계좌 열은 접고 이름을 종목명 아래에 적는다(2026-12-31) */
+  .dividend-list [data-dcol="target"] { display: none; }
+  .dividend-head-target { display: inline; }
+  .dividend-name-target { display: block; overflow: hidden; padding-left: 26px; color: var(--muted); font-size: 10.5px; line-height: 1.2; text-overflow: ellipsis; }
+  /* 고정 영역 = 지급일자 + 종목(syncPcFrozenColumns) */
   .dividend-list th:nth-child(1),
   .dividend-list td:nth-child(1) {
     width: 62px;   /* 머리글 '지급일자'+정렬 화살표가 들어가는 최소 폭 */
@@ -7127,15 +7098,7 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 /* ── 모바일 배치(2026-11-05 사용자 지시): 360px 폭에서 제목 줄+컨트롤 줄 두 줄로 담는다.
    세로 여백·행 높이는 건드리지 않는다. 아래 가로 값은 한 줄에 들어가게 하는 데 필요한 것만 둔다. ── */
 @media (max-width: 980px) {
-  /* 행 수는 제목 옆 숫자로 붙여 줄 하나를 없앤다 */
-  #tableTitle { order: -2; }
-  #rowCount { order: -1; height: auto; margin-left: -2px; padding: 0; color: var(--muted); font-size: 11px; }
-  .row-count-unit { display: none; }
-  .visible-rows-control input { width: 26px; }
   .perf-legend-item { padding-inline: 5px; }
-
-  .interest-main-form { width: 100%; margin-left: 0; }
-  .interest-main-form button { flex: 0 0 auto; padding: 0 10px; white-space: nowrap; }
 }
 
 /* ── 모바일 헤더 한 줄(2026-11-05 사용자 지시): 버전·도움말을 빼고 메뉴와 같은 줄에 둔다.
@@ -7255,12 +7218,12 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 #dividendRows > tr.dividend-band > .pc-frozen-col { background: color-mix(in srgb, var(--surface-2) 70%, var(--panel)); }
 #dividendRows > tr.dividend-band:hover > td,
 #dividendRows > tr.dividend-band:hover > .pc-frozen-col { background: var(--surface-hover); }
-.dividend-list :is(th, td:not([colspan])):is(:nth-child(4), :nth-child(7), :nth-child(12), :nth-child(13)) {
+.dividend-list :is(th, td):is([data-dcol="yield"], [data-dcol="gross"], [data-dcol="net-krw"], [data-dcol="growth"]) {
   border-left: 1px solid var(--line);
 }
 /* 세로선 바로 앞 칸(수량·환율·실지급액)은 숫자가 선에 붙지 않게 오른쪽 여백을 더 준다(2026-11-26 사용자 지적).
    border-box라 여백만큼 열 폭도 4px씩 늘렸다. 모바일 공통 여백 규칙이 id 특이도라 id로 이긴다. */
-#dividendTableWrap .dividend-list :is(th, td:not([colspan])):is(:nth-child(6), :nth-child(11), :nth-child(12)) {
+#dividendTableWrap .dividend-list :is(th, td):is([data-dcol="qty"], [data-dcol="fx"], [data-dcol="net-krw"]) {
   padding-right: 10px;
 }
 #dividendTableWrap #dividendRows > tr:is(.dividend-paid-row, .dividend-upcoming-row) > td.net-krw {
@@ -7346,21 +7309,35 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
   .chart-view.chart-rail .cstat-compare-wrap { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 }
 
-/* ── 모바일 개별종목 툴바 한 줄(2026-11-16 사용자 지시) ──
-   '목록'은 아이콘 버튼(라벨은 aria-label), 편입 ETF·촉매·일정의 개수 배지는 숨긴다(PC는 그대로).
-   그래도 넘치는 종목(구성종목·네이버 증권까지 붙는 ETF 등)은 줄바꿈 대신 가로로 밀어 본다. */
+/* ── 모바일 개별종목 툴바 한 줄(2026-11-16 사용자 지시, 2026-12-31 개편) ──
+   목록(아이콘)·종목명·관심·거래내역·거래는 늘 보이고, 구성종목·편입 ETF·촉매·일정·네이버 증권은 ⋯ 메뉴로 모은다.
+   예전엔 넘치면 가로로 밀어 봐서 끝에 있는 '거래'가 잘렸다. 종목명은 남는 폭만 쓰고 말줄임한다. */
+.chart-extra { display: contents; }
+.chart-more-btn { display: none; }
 @media (max-width: 980px) {
-  .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden)) {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  /* 스크롤바 정책: 표준 scrollbar-width는 쓰지 않고(webkit이 전체 무시) ::-webkit-scrollbar에 높이 0 */
-  .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden))::-webkit-scrollbar { width: 0; height: 0; }
-  .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden)) > * { flex: 0 0 auto; }
+  .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden)) { flex-wrap: nowrap; gap: 6px; }
+  .title-tools:not(.list-tools) > :is(.ghost-btn, .chart-interest-open) { flex: 0 0 auto; }
+  .title-tools:not(.list-tools) > #chartBack { order: -1; }   /* 목록 → 종목명 → 나머지 */
   #chartBack.chart-back-btn { display: inline-grid; place-items: center; padding: 0; aspect-ratio: 1; }
   #chartBack.chart-back-btn > span { display: none; }
   #chartBack.chart-back-btn .nav-icon { display: block; }
-  .title-tools :is(#chartEtfExposure, #chartCompanyEvents) .company-events-badge { display: none; }
+  .title-tools:has(#chartExtra > :not(.hidden)) > .chart-more-btn { display: inline-grid; place-items: center; width: 34px; padding: 0; font-size: 16px; }
+  .chart-more-btn[aria-expanded="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+  .chart-extra { display: none; }
+  .chart-extra.open {
+    position: fixed;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    min-width: 150px;
+    padding: 4px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    box-shadow: 0 10px 28px rgba(30, 64, 175, .16);
+  }
+  .chart-extra.open > .ghost-btn { display: flex; align-items: center; justify-content: flex-start; gap: 6px; height: 40px; padding: 0 12px; border: 0; background: transparent; box-shadow: none; font-size: 13px; }
 }
 
 /* ── PC 개별종목 머리(2026-11-19 사용자 지시) ──
@@ -7428,8 +7405,6 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
   /* 도구 줄의 입력 칸·선택 상자는 테두리·바탕이 없고 보이는 상자는 바깥 칩(높이 30)이다 — 칩 안쪽 높이를 다 채워도 모양은 같고
      눌리는 높이만 20 → 28이 된다. 포커스 테두리는 예전처럼 칩 높이 안에 들어오게 안쪽으로 그린다. */
   .currency-filter-control :is(input, select) { align-self: stretch; height: auto; outline-offset: -2px; }
-  /* 개별종목 툴바는 가로 스크롤 상자라 위아래로 나온 터치 영역이 잘린다 — 안쪽 여백을 주고 같은 만큼 바깥 여백을 빼 자리는 그대로 둔다. */
-  .holdings-section .toolbar .title-tools:has(> #chartBack:not(.hidden)) { padding-block: 6px; margin-block: -6px; }
 }
 /* 차트 머리의 태그 칩은 글자만 말줄임하고 칩 자체는 넘침을 자르지 않는다 — 잘라 내면 위 터치 영역(::before)도 잘린다. */
 .chart-tags .tag-chip { overflow: visible; }
@@ -7437,13 +7412,10 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 
 /* ── PC 도구 줄을 한 줄로(2026-11-20) ──
    '열' 선택이 더해져 1440px 화면(본문 1,026px)에서 넘쳤다. 명칭 검색 칸은 남는 폭에 맞춰 줄고(최소 96px),
-   1600px 미만에서는 행 수 뒤의 ' rows' 단위를 뺀다(숫자는 남는다). */
+   종목 수는 제목 옆 '47종목'으로 옮겼다(2026-12-31). */
 @media (min-width: 981px) {
-  #nameFilterControl { flex: 1 1 96px; max-width: 149px; }   /* 줄바꿈 판정은 96px로, 남는 폭이 있으면 149px까지 자란다 */
+  #nameFilterControl { flex: 1 1 96px; max-width: 180px; }   /* 줄바꿈 판정은 96px로, 남는 폭이 있으면 180px까지 자란다 */
   #nameFilterControl input { width: 100%; min-width: 0; }
-}
-@media (min-width: 981px) and (max-width: 1599px) {
-  .row-count-unit { display: none; }
 }
 
 /* ── 배당 탭 손질(2026-11-20 디자인 재검토 10) ──
@@ -7453,3 +7425,105 @@ html:has(dialog.watch-modal[open]) { overflow: hidden; }
 #dividendTableWrap.dividend-no-fx :is(td.fx-rate, th[data-key="fx_rate"]) { display: none; }
 /* 줄 사이 선은 윗줄의 아래 테두리다 — 이어지는 줄 바로 위 줄의 선을 지운다. */
 .dividend-list tr:has(+ tr.dividend-same-row) > td { border-bottom-color: transparent; }
+
+/* ── 목록 도구 줄(2026-12-31 화면 점검) ──
+   조회(묶음·검색·필터)와 관리(보기 설정·종목 추가)를 나눈다. 두 줄로 고정:
+   PC     제목 N종목 · 열 묶음 ………… 보기 · 종목추가 / 검색 · 유형 · 섹터 · 태그 · 보유만 · 스크리닝 · 통화 · 거래내역 · 배당내역
+   모바일 검색 · 필터 · 보기 · 추가 / 제목 N종목 · 열 묶음 · 유형 · 보유만 · 배당내역 (필터를 펼치면 셋째 줄)
+   선택색은 켜진 조건에만 쓴다. */
+.list-title { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.list-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; font-size: 11.5px; }
+.list-tool-btn svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.list-tool-btn[aria-expanded="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.view-settings { display: inline-flex; }
+.view-settings-panel { min-width: 176px; padding: 6px; }
+.view-settings-panel :is(.visible-rows-control, .filter-toggle-control) {
+  display: flex;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none;
+  font-size: 12px;
+}
+.view-settings-panel .visible-rows-control label { margin-right: auto; color: var(--ink); }
+.view-settings-panel .visible-rows-control input { height: 26px; border: 1px solid var(--line); border-radius: 5px; }
+.view-settings-panel .visible-rows-auto { height: 26px; padding: 0 8px; border-color: var(--line); }
+.view-settings-panel .visible-rows-auto.active { border-color: var(--brand); color: var(--brand); }
+.view-settings-panel .filter-toggle-control .toggle-switch { width: 100%; height: 100%; flex-direction: row-reverse; justify-content: space-between; }
+.view-settings-panel .filter-toggle-control .toggle-ui { display: block; }
+#interestMainStatus:empty, #interestAddStatus:empty { display: none; }
+#nameFilterControl .search-icon { width: 11px; height: 11px; margin-right: 4px; border-width: 1.5px; }
+
+.active-conditions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 14px; border-bottom: 1px solid var(--line); }
+.condition-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-color: color-mix(in srgb, var(--brand) 35%, var(--line));
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.condition-chip i { font-size: 13px; font-style: normal; font-weight: 400; line-height: 1; }
+.condition-reset { height: 24px; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 11.5px; text-decoration: underline; text-underline-offset: 3px; }
+
+.hero-basis { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.hero-basis-item { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 10px; font-weight: 500; line-height: 15px; letter-spacing: 0; }
+.hero-basis-item.on { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); color: var(--brand); }
+
+/* 일정: 같은 날 같은 촉매는 관련 종목을 한 줄에 묶는다 */
+.schedule-count { display: inline-flex; gap: 10px; }
+.schedule-title .schedule-count strong { color: var(--brand); font-size: 12px; font-weight: 600; letter-spacing: 0; }
+.schedule-row.grouped { grid-template-columns: minmax(146px, 226px) 58px minmax(0, 1fr) 34px; cursor: default; }
+.schedule-row-names { display: flex; flex-direction: column; min-width: 0; }
+.schedule-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+.schedule-member strong { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .schedule-member:hover strong { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; } }
+@media (max-width: 700px) {
+  .schedule-row.grouped { grid-template-areas: "name name name owned" ". type detail detail"; grid-template-columns: 24px auto minmax(0, 1fr) auto; }
+  .schedule-row.grouped .schedule-row-names { grid-area: name; flex-flow: row wrap; gap: 0 12px; }
+  .schedule-member { gap: 6px; }
+  .schedule-row.grouped .schedule-row-logo { grid-area: auto; }
+}
+
+@media (min-width: 981px) {
+  .title-tools:not(.list-tools) > .list-title { display: none; }   /* 종목 차트: 이름은 차트 머리에 크게 있다 */
+  .list-tools::before { content: ""; order: 1; flex: 0 0 100%; height: 0; margin-top: -8px; }   /* 줄 나눔 */
+  .list-tools > * { order: 2; }
+  .list-tools > :is(.list-title, #columnPresetSegments, #viewSettingsControl, #interestAddOpen) { order: 0; }
+  .list-tools > #viewSettingsControl { margin-left: auto; }
+}
+@media (max-width: 980px) {
+  .list-tools { gap: 8px 6px; }
+  .list-tools::before, .list-tools.filters-expanded::after { content: ""; flex: 0 0 100%; height: 0; margin-top: -8px; }
+  .list-tools > :is(#nameFilterControl, #mobileFiltersToggle, #viewSettingsControl, #interestAddOpen) { order: 1; }
+  .list-tools::before { order: 2; }
+  .list-tools > * { order: 3; }
+  .list-tools.filters-expanded::after { order: 4; }
+  .list-tools > :is(#interestSectorControl, #tagFilterControl, #interestScreenButton, #currencySegments) { order: 5; }
+  .list-title { flex: 1 1 60px; }
+  .list-tool-btn { justify-content: center; width: 34px; height: 32px; padding: 0; }
+  .list-tool-btn > span { display: none; }
+  .active-conditions { flex-wrap: nowrap; padding: 6px 10px; overflow-x: auto; }
+  .active-conditions::-webkit-scrollbar { width: 0; height: 0; }
+  .active-conditions > * { flex: 0 0 auto; }
+}

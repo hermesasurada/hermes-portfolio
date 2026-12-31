@@ -21,6 +21,7 @@ const SCHEDULE_MARKETS = ["us", "jp", "kr", "other"];
 
 let schedulePayload = null;
 let scheduleLoadInFlight = null;
+let scheduleReturn = null;   // 일정에서 종목 차트로 넘어갈 때 보던 달·스크롤 — 목록으로 돌아오면 이 자리로 다시 연다
 let scheduleMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
 function scheduleStoredSet(key, allowed) {
@@ -156,7 +157,38 @@ function scheduleEventDetail(event) {
   return `${event.past ? "지급" : "지급 예정"} · ${amount}`;
 }
 
+// 같은 날 같은 제목의 촉매가 기업마다 한 줄씩 되풀이되지 않게 관련 종목을 한 줄에 묶는다(2026-12-31).
+// 실적·배당은 종목마다 다른 일정이라 묶지 않는다. 자리는 그날 순서에서 가장 앞선 종목의 자리, 별은 가장 높은 등급.
+function groupScheduleCatalysts(events) {
+  const groups = new Map();
+  const out = [];
+  for (const event of events) {
+    const key = event.type === "catalyst" && event.title ? `${event.date}\n${event.title.trim()}` : "";
+    const found = key && groups.get(key);
+    if (found) {
+      if (!found.members.some(member => member.ticker === event.ticker)) found.members.push(event);
+      if ((SCHEDULE_IMPORTANCE_RANK[event.importance] || 0) > (SCHEDULE_IMPORTANCE_RANK[found.importance] || 0)) found.importance = event.importance;
+      continue;
+    }
+    const item = key ? { ...event, members: [event] } : event;
+    if (key) groups.set(key, item);
+    out.push(item);
+  }
+  return out;
+}
+
+function scheduleGroupMarkup(event) {
+  return `<div class="schedule-row catalyst grouped">
+    <span class="schedule-row-names">${event.members.map(member => `<button class="schedule-member" type="button" data-chart-ticker="${esc(member.ticker)}" title="${esc(`${member.name} (${member.ticker})${member.owned ? " · 보유" : ""}`)}">
+      <span class="schedule-row-logo">${logoMarkup(member)}</span><strong>${esc(member.name)}</strong></button>`).join("")}</span>
+    <span class="schedule-row-type">촉매</span>
+    <span class="schedule-row-detail">${scheduleEventDetail(event)}</span>
+    ${event.members.some(member => member.owned) ? '<span class="schedule-row-owned">보유</span>' : "<span></span>"}
+  </div>`;
+}
+
 function scheduleRowMarkup(event) {
+  if (event.members?.length > 1) return scheduleGroupMarkup(event);
   const typeLabel = SCHEDULE_TYPES.find(type => type.key === event.type)?.label || "";
   if (event.type === "general") {
     // 종목이 없어 차트로 가지 않는다 — 버튼이 아니라 줄. 이름 칸은 출처 장(미국·금융·자본시장 등)
@@ -204,7 +236,11 @@ function renderScheduleList(events, today) {
 
 function syncScheduleControls(events) {
   document.getElementById("scheduleMonthLabel").textContent = `${scheduleMonth.getFullYear()}년 ${scheduleMonth.getMonth() + 1}월`;
-  document.getElementById("scheduleCount").textContent = `${events.length}건`;
+  // 달 전체 건수와 오늘 건수를 나눠 보인다 — 오늘은 이번 달을 볼 때만
+  const today = String(schedulePayload?.today || todayLocal()).slice(0, 10);
+  const todayCount = events.filter(event => event.date === today).length;
+  document.getElementById("scheduleCount").innerHTML = `<span>${scheduleMonth.getMonth() + 1}월 전체 ${events.length}건</span>`
+    + (scheduleMonthKey(scheduleMonth) === today.slice(0, 7) ? `<strong>오늘 ${todayCount}건</strong>` : "");
   const press = (button, active) => {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active ? "true" : "false");
@@ -241,7 +277,7 @@ function renderSchedule({ scrollToToday = false, keepPosition = false } = {}) {
   }
   const today = String(schedulePayload.today || todayLocal()).slice(0, 10);
   const anchor = keepPosition ? scheduleTopAnchor(body) : null;
-  const events = visibleScheduleEvents();
+  const events = groupScheduleCatalysts(visibleScheduleEvents());
   syncScheduleControls(events);
   body.innerHTML = renderScheduleList(events, today);
   body.scrollTop = 0;
@@ -288,6 +324,16 @@ async function openScheduleModal() {
   }
 }
 
+// 차트에서 돌아왔을 때: 받아 둔 일정으로 보던 달·스크롤 위치를 그대로 되살린다.
+function reopenScheduleModal(saved) {
+  const modal = document.getElementById("scheduleModal");
+  if (!modal || modal.open || !schedulePayload) return;
+  scheduleMonth = saved.month;
+  modal.showModal();
+  renderSchedule();
+  document.getElementById("scheduleBody").scrollTop = saved.scrollTop;
+}
+
 function toggleScheduleSetValue(set, value, storageKey) {
   if (set.has(value)) set.delete(value); else set.add(value);
   storageSet(storageKey, JSON.stringify([...set]));
@@ -329,9 +375,11 @@ function initScheduleModal() {
   document.getElementById("scheduleBody")?.addEventListener("click", event => {
     const ticker = event.target.closest?.("[data-chart-ticker]")?.dataset.chartTicker;
     if (!ticker) return;
+    const saved = { month: scheduleMonth, scrollTop: document.getElementById("scheduleBody").scrollTop };
     modal.close();
     history.pushState(null, "", chartHref(ticker));
     openChart(ticker);
+    scheduleReturn = saved;
   });
   modal.addEventListener("click", event => {
     if (event.target === modal) modal.close();

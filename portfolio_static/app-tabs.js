@@ -184,14 +184,31 @@ function dividendAccountNames() {
 function dividendTargetCell(row, accountNames) {
   const owner = dividendOwnerOf(row);
   const account = accountNames.get(String(row.account_id ?? "")) || "";
-  return `<td class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span></td>`;
+  return `<td data-dcol="target" class="dividend-target" title="${esc(account ? `${owner} · ${account}` : owner)}"><span class="dividend-owner">${esc(owner)}</span></td>`;
 }
 
   // 종목 칸 앞 로고(2026-12-05): 계좌·관심목록과 같은 로고(logoMarkup), 로고 정보는 시세 목록(data.tickers)에서
+// 좁은 화면은 계좌 열 대신 종목명 아래에 계좌 이름을 적는다(2026-12-31, CSS로 전환)
+function dividendNameTarget(row) {
+  return `<small class="dividend-name-target">${esc(dividendOwnerOf(row))}</small>`;
+}
+
+// 열 순서. 좁은 화면은 지급일·종목(계좌)·실지급액·주당배당을 앞에 두고 나머지는 오른쪽으로 민다(2026-12-31).
+const DIVIDEND_COLUMNS = ["pay", "target", "name", "yield", "amount", "qty", "gross", "tax", "tax-rate", "net", "fx", "net-krw", "growth", "ex", "detail"];
+const DIVIDEND_MOBILE_COLUMNS = ["pay", "name", "net-krw", "amount", "yield", "qty", "gross", "tax", "tax-rate", "net", "fx", "growth", "ex", "detail", "target"];
+function arrangeDividendColumns() {
+  const order = window.matchMedia?.("(max-width: 980px)")?.matches ? DIVIDEND_MOBILE_COLUMNS : DIVIDEND_COLUMNS;
+  document.querySelectorAll("#dividendTableWrap tr").forEach(row => {
+    const cells = [...row.children];
+    if (cells.length !== order.length || cells.every((cell, index) => cell.dataset.dcol === order[index])) return;
+    row.append(...order.map(key => cells.find(cell => cell.dataset.dcol === key)));
+  });
+}
+
 function dividendNameCell(row) {
   const name = row.name || row.ticker || "-";
   const meta = typeof findTickerMeta === "function" ? findTickerMeta(row.ticker) : null;
-  return `<td class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span></td>`;
+  return `<td data-dcol="name" class="dividend-name" title="${esc(name)}"><span class="dividend-name-wrap">${logoMarkup({ ticker: row.ticker, name, logo: meta?.logo })}<a class="ticker-link" href="${esc(chartHref(row.ticker))}" data-chart-ticker="${esc(row.ticker)}">${esc(name)}</a></span>${dividendNameTarget(row)}</td>`;
 }
 
   // 금액·세율·환율은 자릿수를 고정해 오른쪽 정렬에서 소수점이 세로로 맞게 한다(2026-12-05 사용자 지적 '정렬이 이상해')
@@ -288,21 +305,21 @@ function dividendMonthRowMarkup(item, collapsed) {
 function dividendContinuedRowMarkup(row, paid, bandClass, accountNames) {
   return `
     <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"} dividend-same-row${bandClass}">
-      <td></td>
+      <td data-dcol="pay"></td>
       ${dividendTargetCell(row, accountNames)}
-      <td class="dividend-name"><span class="sr-only">${esc(row.name || row.ticker || "-")}</span></td>
-      <td class="dividend-yield"></td>
-      <td></td>
-      <td>${dividendQtyCell(row)}</td>
-      <td>${dividendTableMoneyText(row.gross, row.currency)}</td>
-      <td class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
-      <td class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
-      <td class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
-      <td class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
-      <td class="net-krw">${dividendKrwText(row.net_krw)}</td>
-      <td class="dividend-growth"></td>
-      <td class="dividend-ex-date"></td>
-      <td class="dividend-detail-cell"></td>
+      <td data-dcol="name" class="dividend-name"><span class="sr-only">${esc(row.name || row.ticker || "-")}</span>${dividendNameTarget(row)}</td>
+      <td data-dcol="yield" class="dividend-yield"></td>
+      <td data-dcol="amount"></td>
+      <td data-dcol="qty">${dividendQtyCell(row)}</td>
+      <td data-dcol="gross">${dividendTableMoneyText(row.gross, row.currency)}</td>
+      <td data-dcol="tax" class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
+      <td data-dcol="tax-rate" class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
+      <td data-dcol="net" class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
+      <td data-dcol="fx" class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
+      <td data-dcol="net-krw" class="net-krw">${dividendKrwText(row.net_krw)}</td>
+      <td data-dcol="growth" class="dividend-growth"></td>
+      <td data-dcol="ex" class="dividend-ex-date"></td>
+      <td data-dcol="detail" class="dividend-detail-cell"></td>
     </tr>
   `;
 }
@@ -310,21 +327,21 @@ function dividendContinuedRowMarkup(row, paid, bandClass, accountNames) {
 function dividendFullRowMarkup(row, paid, bandClass, accountNames) {
   return `
     <tr class="${paid ? "dividend-paid-row" : "dividend-upcoming-row"}${bandClass}">
-      <td>${dividendDateCell(row.pay_date, row.pay_date_estimated)}</td>
+      <td data-dcol="pay">${dividendDateCell(row.pay_date, row.pay_date_estimated)}</td>
       ${dividendTargetCell(row, accountNames)}
       ${dividendNameCell(row)}
-      <td class="dividend-yield">${dividendYieldChip(row.dividend_yield)}</td>
-      <td>${dividendAmountCell(row)}</td>
-      <td>${dividendQtyCell(row)}</td>
-      <td>${dividendTableMoneyText(row.gross, row.currency)}</td>
-      <td class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
-      <td class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
-      <td class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
-      <td class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
-      <td class="net-krw">${dividendKrwText(row.net_krw)}</td>
-      <td class="dividend-growth">${signedPercentText(row.dividend_growth_5y, 1)}</td>
-      <td class="dividend-ex-date">${dividendDateCell(row.ex_date, row.ex_date_estimated)}</td>
-      <td class="dividend-detail-cell"><button class="ghost-btn dividend-detail-btn" type="button" data-dividend-history="${esc(row.ticker)}">상세</button></td>
+      <td data-dcol="yield" class="dividend-yield">${dividendYieldChip(row.dividend_yield)}</td>
+      <td data-dcol="amount">${dividendAmountCell(row)}</td>
+      <td data-dcol="qty">${dividendQtyCell(row)}</td>
+      <td data-dcol="gross">${dividendTableMoneyText(row.gross, row.currency)}</td>
+      <td data-dcol="tax" class="tax-dividend">${dividendTaxMoneyText(row.tax, row.currency)}</td>
+      <td data-dcol="tax-rate" class="tax-rate">${dividendTaxRateText(row.tax_rate)}</td>
+      <td data-dcol="net" class="net-dividend">${dividendTableMoneyText(row.net, row.currency)}</td>
+      <td data-dcol="fx" class="fx-rate">${dividendTableFxText(row.fx_rate)}</td>
+      <td data-dcol="net-krw" class="net-krw">${dividendKrwText(row.net_krw)}</td>
+      <td data-dcol="growth" class="dividend-growth">${signedPercentText(row.dividend_growth_5y, 1)}</td>
+      <td data-dcol="ex" class="dividend-ex-date">${dividendDateCell(row.ex_date, row.ex_date_estimated)}</td>
+      <td data-dcol="detail" class="dividend-detail-cell"><button class="ghost-btn dividend-detail-btn" type="button" data-dividend-history="${esc(row.ticker)}">상세</button></td>
     </tr>
   `;
 }
@@ -359,6 +376,7 @@ function renderDividendTable() {
       ? dividendContinuedRowMarkup(item.row, paid, bandClass, accountNames)
       : dividendFullRowMarkup(item.row, paid, bandClass, accountNames);
   }).join("") : empty;
+  arrangeDividendColumns();
   document.querySelectorAll(".dividend-month-row").forEach(row => {
     row.addEventListener("click", event => {
       if (event.target.closest("a")) return;

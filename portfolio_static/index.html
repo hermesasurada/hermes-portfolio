@@ -124,7 +124,7 @@
       <section class="section hero-strip" id="heroStrip" aria-label="계좌·주요 지수·환율 요약">
         <div class="hero-page-shell" id="heroPageShell">
           <div class="hero-main hero-summary-page" id="heroPortfolioPage">
-            <span class="hero-index-name">총 평가액<small class="hero-as-of" id="heroAsOf" title="마지막 가격 수집 시각"></small></span>
+            <span class="hero-index-name">총 평가액<small class="hero-as-of" id="heroAsOf" title="마지막 가격 수집 시각"></small><span class="hero-basis" id="heroBasis"></span></span>
             <div class="hero-value-row">
               <strong id="heroValue" aria-label="총 평가액">-</strong>
               <span class="hero-change flat" id="heroChange">-</span>
@@ -192,17 +192,21 @@
       </section>
       <section class="section holdings-section">
         <div class="toolbar">
-          <div class="title-tools">
-            <strong id="tableTitle">전체</strong>
+          <div class="title-tools" id="detailToolbarTools">
+            <span class="list-title" id="listTitle"><strong id="tableTitle">전체</strong><span id="rowCount"><span id="rowCountValue">0</span>종목</span></span>
             <button class="ghost-btn chart-back-btn hidden" id="chartBack" type="button" aria-label="목록" title="목록"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg><span>목록</span></button>
             <button class="ghost-btn chart-interest-open hidden" id="chartInterestOpen" type="button">관심목록</button>
             <button class="ghost-btn hidden" id="chartTxHistoryOpen" type="button" aria-haspopup="dialog" aria-controls="tickerTxModal" title="이 종목의 전 계좌 거래내역">거래내역</button>
-            <button class="ghost-btn hidden" id="chartEtfHoldings" type="button" aria-haspopup="dialog" aria-controls="etfHoldingsModal" title="이 ETF의 구성종목">구성종목</button>
-            <button class="ghost-btn hidden" id="chartEtfExposure" type="button" aria-haspopup="dialog" aria-controls="etfExposureModal" title="이 종목을 편입한 ETF">편입 ETF</button>
-            <button class="ghost-btn hidden" id="chartCompanyEvents" type="button" aria-haspopup="dialog" aria-controls="companyEventsModal" title="증류 리포트의 촉매·일정">촉매·일정</button>
-            <a class="ghost-btn chart-link-btn chart-naver-link hidden" id="chartNaverLink" target="_blank" rel="noopener noreferrer" title="네이버 증권에서 보기">네이버 증권</a>
+            <!-- 부가 기능(2026-12-31): PC는 그대로 한 줄에 보이고, 좁은 화면은 ⋯ 메뉴로 모아 거래 버튼이 잘리지 않게 한다 -->
+            <div class="chart-extra" id="chartExtra">
+              <button class="ghost-btn hidden" id="chartEtfHoldings" type="button" aria-haspopup="dialog" aria-controls="etfHoldingsModal" title="이 ETF의 구성종목">구성종목</button>
+              <button class="ghost-btn hidden" id="chartEtfExposure" type="button" aria-haspopup="dialog" aria-controls="etfExposureModal" title="이 종목을 편입한 ETF">편입 ETF</button>
+              <button class="ghost-btn hidden" id="chartCompanyEvents" type="button" aria-haspopup="dialog" aria-controls="companyEventsModal" title="증류 리포트의 촉매·일정">촉매·일정</button>
+              <a class="ghost-btn chart-link-btn chart-naver-link hidden" id="chartNaverLink" target="_blank" rel="noopener noreferrer" title="네이버 증권에서 보기">네이버 증권</a>
+            </div>
             <!-- 종목 페이지 거래 입력(2026-12-03 사용자 지시): 버튼행 오른쪽 끝. 보유 계좌를 미리 고른다 -->
             <button class="ghost-btn chart-trade-open hidden" id="chartTradeOpen" type="button" aria-haspopup="dialog" aria-controls="tradeModal" title="이 종목 매수·매도 기록">거래</button>
+            <button class="ghost-btn chart-more-btn" id="chartMoreButton" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="chartExtra" aria-label="더보기" title="더보기">⋯</button>
             <span class="filter-toggle-control hidden" id="performanceDetailControl">
               <label class="toggle-switch" for="performanceDetailToggle">
                 <input id="performanceDetailToggle" type="checkbox">
@@ -215,42 +219,22 @@
               <button class="seg-btn" type="button" data-perf-return="annual" aria-pressed="false">연평균</button>
             </div>
             <span class="perf-account-title hidden" id="performanceTitle"></span>
-            <span class="filter-toggle-control" id="fxAdjustedControl">
-              <label class="toggle-switch" for="fxAdjustedToggle">
-                <input id="fxAdjustedToggle" type="checkbox">
-                <span class="toggle-ui" aria-hidden="true"></span>
-                <span class="toggle-label">환율 적용</span>
-              </label>
-            </span>
-            <span class="filter-toggle-control hidden" id="interestHeldControl">
-              <label class="toggle-switch" for="interestHeldToggle">
-                <input id="interestHeldToggle" type="checkbox">
-                <span class="toggle-ui" aria-hidden="true"></span>
-                <span class="toggle-label">보유종목만</span>
-              </label>
-            </span>
-            <button class="ghost-btn hidden" id="interestAssetTypeToggle" type="button" title="종목 유형: 전체 → ETF → 개별주" aria-label="종목 유형: 전체">전체</button>
-            <div class="segmented interest-asset-segments hidden" id="interestAssetTypeSegments" role="group" aria-label="종목 유형">
-              <button class="seg-btn active" type="button" data-asset-type="all" aria-pressed="true">전체</button>
-              <button class="seg-btn" type="button" data-asset-type="stock" aria-pressed="false">개별주</button>
-              <button class="seg-btn" type="button" data-asset-type="etf" aria-pressed="false">ETF</button>
-            </div>
-            <button class="ghost-btn hidden" id="interestScreenButton" type="button" aria-haspopup="dialog" aria-controls="interestScreenModal">스크리닝</button>
-            <span class="currency-filter-control visible-rows-control" id="visibleRowsControl">
-              <label for="visibleRowsInput">행 수</label>
-              <button class="visible-rows-auto" id="visibleRowsAuto" type="button" aria-pressed="false" title="화면 높이에 맞춰 행 수를 정합니다 · 이 브라우저에 저장">자동</button>
-              <input id="visibleRowsInput" type="number" min="1" max="100" step="1" value="12" inputmode="numeric" aria-label="리스트 표시 행 수" title="1~100행 · 이 브라우저에 저장">
-            </span>
             <span class="currency-filter-control column-preset-control" id="columnPresetControl">
               <label for="columnPresetSelect">열</label>
               <select id="columnPresetSelect" aria-label="표에 보일 열 묶음" title="표에 보일 열 묶음 · 이 브라우저에 저장"></select>
             </span>
             <div class="segmented column-preset-segments" id="columnPresetSegments" role="group" aria-label="표에 보일 열 묶음"></div>
             <span class="currency-filter-control name-filter-control" id="nameFilterControl">
-              <label for="nameFilter">명칭</label>
+              <label for="nameFilter" aria-label="목록 안에서 찾기"><span class="search-icon" aria-hidden="true"></span></label>
               <input id="nameFilter" type="search" placeholder="종목명·티커" autocomplete="off" spellcheck="false" aria-label="종목명 또는 티커 필터">
             </span>
-            <button id="mobileFiltersToggle" class="mobile-filters-toggle" type="button" aria-expanded="false" aria-controls="interestSectorControl tagFilterControl currencySegments">필터</button>
+            <button id="mobileFiltersToggle" class="mobile-filters-toggle" type="button" aria-expanded="false" aria-controls="interestSectorControl tagFilterControl interestScreenButton currencySegments">필터</button>
+            <div class="segmented interest-asset-segments hidden" id="interestAssetTypeSegments" role="group" aria-label="종목 유형">
+              <button class="seg-btn active" type="button" data-asset-type="all" aria-pressed="true">전체</button>
+              <button class="seg-btn" type="button" data-asset-type="stock" aria-pressed="false">개별주</button>
+              <button class="seg-btn" type="button" data-asset-type="etf" aria-pressed="false">ETF</button>
+            </div>
+            <button class="ghost-btn hidden" id="interestAssetTypeToggle" type="button" title="종목 유형: 전체 → ETF → 개별주" aria-label="종목 유형: 전체">전체</button>
             <span class="currency-filter-control sector-filter-control hidden" id="interestSectorControl">
               <label id="interestSectorLabel">섹터</label>
               <button class="sector-filter-btn" id="interestSectorButton" type="button"
@@ -263,19 +247,42 @@
                 aria-haspopup="true" aria-expanded="false" aria-labelledby="tagFilterLabel tagFilterButton">전체</button>
               <div class="sector-filter-panel hidden" id="tagFilterPanel" role="group" aria-label="태그 다중 선택(하나라도 가진 종목)"></div>
             </span>
+            <span class="filter-toggle-control hidden" id="interestHeldControl">
+              <label class="toggle-switch" for="interestHeldToggle">
+                <input id="interestHeldToggle" type="checkbox">
+                <span class="toggle-ui" aria-hidden="true"></span>
+                <span class="toggle-label">보유만</span>
+              </label>
+            </span>
+            <button class="ghost-btn hidden" id="interestScreenButton" type="button" aria-haspopup="dialog" aria-controls="interestScreenModal">스크리닝</button>
             <div class="segmented currency-segments single-option" id="currencySegments" role="group" aria-label="통화 필터"></div>
             <button class="ghost-btn tx-popup-open" id="transactionsPopupOpen" type="button" aria-haspopup="dialog" aria-controls="transactionsModal">거래내역</button>
             <!-- 배당(2026-11-26 사용자 지시): 예전 '세부내역/배당' 탭 대신 거래내역 옆 버튼 → 팝업. PC·모바일 공용 -->
-            <button class="ghost-btn dividends-popup-open" id="dividendsPopupOpen" type="button" aria-haspopup="dialog" aria-controls="dividendsModal">배당</button>
-            <span class="pill" id="rowCount"><span id="rowCountValue">0</span><span class="row-count-unit"> rows</span></span>
-            <form class="interest-main-form hidden" id="interestMainItemForm">
-              <input id="interestMainTicker" type="search" list="interestTickerOptions" placeholder="티커 또는 종목명" autocomplete="off">
-              <button type="submit">추가</button>
-              <button class="interest-bulk-open" id="interestBulkOpen" type="button">일괄</button>
-              <span class="interest-main-status" id="interestMainStatus" aria-live="polite"></span>
-            </form>
+            <button class="ghost-btn dividends-popup-open" id="dividendsPopupOpen" type="button" aria-haspopup="dialog" aria-controls="dividendsModal">배당내역</button>
+            <!-- 관리 기능(2026-12-31 화면 점검): 조회 기능과 나눠 보기 설정·종목 추가는 버튼 하나씩으로 모은다 -->
+            <span class="view-settings" id="viewSettingsControl">
+              <button class="ghost-btn list-tool-btn" id="viewSettingsButton" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="viewSettingsPanel" aria-label="보기 설정" title="보기 설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>보기</span></button>
+              <div class="sector-filter-panel view-settings-panel hidden" id="viewSettingsPanel" role="group" aria-label="보기 설정">
+                <span class="currency-filter-control visible-rows-control" id="visibleRowsControl">
+                  <label for="visibleRowsInput">행 수</label>
+                  <button class="visible-rows-auto" id="visibleRowsAuto" type="button" aria-pressed="false" title="화면 높이에 맞춰 행 수를 정합니다 · 이 브라우저에 저장">자동</button>
+                  <input id="visibleRowsInput" type="number" min="1" max="100" step="1" value="12" inputmode="numeric" aria-label="리스트 표시 행 수" title="1~100행 · 이 브라우저에 저장">
+                </span>
+                <span class="filter-toggle-control" id="fxAdjustedControl">
+                  <label class="toggle-switch" for="fxAdjustedToggle">
+                    <input id="fxAdjustedToggle" type="checkbox">
+                    <span class="toggle-ui" aria-hidden="true"></span>
+                    <span class="toggle-label">환율 적용</span>
+                  </label>
+                </span>
+              </div>
+            </span>
+            <button class="ghost-btn list-tool-btn hidden" id="interestAddOpen" type="button" aria-haspopup="dialog" aria-controls="interestAddModal" aria-label="종목 추가" title="이 그룹에 종목 추가"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>종목추가</span></button>
+            <span class="interest-main-status" id="interestMainStatus" aria-live="polite"></span>
           </div>
         </div>
+        <!-- 적용 중인 정렬·필터(2026-12-31): 기본 상태면 줄 자체를 숨긴다 -->
+        <div class="active-conditions hidden" id="activeConditions" role="group" aria-label="적용 중인 정렬·필터"></div>
         <div class="table-wrap" id="detailTableWrap">
           <table>
             <thead>
@@ -979,32 +986,37 @@
       </div>
     </form>
   </dialog>
-  <dialog class="watch-modal interest-bulk-modal" id="interestBulkModal">
-    <form method="dialog" class="modal-card interest-bulk-card">
+  <!-- 관심그룹 종목 추가(2026-12-31): 도구 줄에 있던 개별 추가 칸과 '일괄' 팝업을 하나로 모았다 -->
+  <dialog class="watch-modal interest-bulk-modal" id="interestAddModal" aria-labelledby="interestAddTitle">
+    <div class="modal-card interest-bulk-card">
       <div class="modal-head">
-        <strong>기타에서 일괄 추가</strong>
-        <button class="ghost-btn" id="interestBulkClose" type="button" aria-label="닫기">닫기</button>
+        <strong id="interestAddTitle">종목 추가</strong>
+        <button class="ghost-btn" id="interestAddClose" type="button" aria-label="닫기">닫기</button>
       </div>
+      <form class="interest-main-form" id="interestMainItemForm">
+        <input id="interestMainTicker" type="search" list="interestTickerOptions" placeholder="추가할 티커 또는 종목명" autocomplete="off" aria-label="추가할 티커 또는 종목명">
+        <button type="submit">추가</button>
+      </form>
+      <div class="interest-main-status" id="interestAddStatus" aria-live="polite"></div>
       <div class="interest-bulk-toolbar">
         <label class="interest-bulk-select-all" for="interestBulkSelectAll">
           <input id="interestBulkSelectAll" type="checkbox">
-          <span>전체 선택</span>
+          <span>'기타' 종목 전체 선택</span>
         </label>
         <span class="interest-main-status" id="interestBulkCount">0개 선택</span>
       </div>
       <div class="interest-bulk-list" id="interestBulkList"></div>
       <div class="watch-actions">
-        <button class="primary-btn" id="interestBulkApply" type="button">추가</button>
+        <button class="primary-btn" id="interestBulkApply" type="button">선택한 종목 추가</button>
       </div>
-      <div class="interest-main-status" id="interestBulkStatus" aria-live="polite"></div>
-    </form>
+    </div>
   </dialog>
   <!-- 배당 팝업(2026-11-26): 선택한 계좌의 지난·예정 배당. 표·정렬·월 접기·상세 버튼은 예전 배당 탭 그대로 -->
   <dialog class="watch-modal dividends-modal" id="dividendsModal" aria-labelledby="dividendsTitle">
     <div class="modal-card dividends-modal-card">
       <div class="modal-head">
         <div class="dividend-history-title">
-          <strong id="dividendsTitle">배당</strong>
+          <strong id="dividendsTitle">배당내역</strong>
           <span id="dividendsCount"></span>
         </div>
         <!-- 필터(2026-12-05 사용자 지시): 이름·통화. 고를 것이 하나뿐인 묶음은 숨긴다 -->
@@ -1018,21 +1030,21 @@
             <table class="dividend-list">
               <thead>
                 <tr>
-                  <th data-key="pay_date">지급일자</th>
-                  <th data-key="target">계좌</th>
-                  <th data-key="name">종목</th>
-                  <th data-key="dividend_yield">배당율</th>
-                  <th data-key="amount">주당배당금</th>
-                  <th data-key="qty">수량</th>
-                  <th data-key="gross">세전</th>
-                  <th data-key="tax">세금</th>
-                  <th data-key="tax_rate">세율</th>
-                  <th data-key="net">세후</th>
-                  <th data-key="fx_rate">환율</th>
-                  <th data-key="net_krw">실지급액</th>
-                  <th class="indicator-head" data-key="dividend_growth_5y"><span>5년</span><span>배당성장율</span></th>
-                  <th data-key="ex_date">배당락일</th>
-                  <th>상세</th>
+                  <th data-dcol="pay" data-key="pay_date">지급일자</th>
+                  <th data-dcol="target" data-key="target">계좌</th>
+                  <th data-dcol="name" data-key="name">종목<span class="dividend-head-target">·계좌</span></th>
+                  <th data-dcol="yield" data-key="dividend_yield">배당율</th>
+                  <th data-dcol="amount" data-key="amount">주당배당금</th>
+                  <th data-dcol="qty" data-key="qty">수량</th>
+                  <th data-dcol="gross" data-key="gross">세전</th>
+                  <th data-dcol="tax" data-key="tax">세금</th>
+                  <th data-dcol="tax-rate" data-key="tax_rate">세율</th>
+                  <th data-dcol="net" data-key="net">세후</th>
+                  <th data-dcol="fx" data-key="fx_rate">환율</th>
+                  <th data-dcol="net-krw" data-key="net_krw">실지급액</th>
+                  <th data-dcol="growth" class="indicator-head" data-key="dividend_growth_5y"><span>5년</span><span>배당성장율</span></th>
+                  <th data-dcol="ex" data-key="ex_date">배당락일</th>
+                  <th data-dcol="detail">상세</th>
                 </tr>
               </thead>
               <tbody id="dividendRows"></tbody>
@@ -1077,6 +1089,7 @@
   <script src="/static/app-interest-watchlists.js"></script>
   <script src="/static/app-interest-screen.js"></script>
   <script src="/static/app-ticker-tags.js"></script>
+  <script src="/static/app-list-conditions.js"></script>
   <script src="/static/app-ticker-search.js"></script>
   <script src="/static/app-calendar.js"></script>
   <script src="/static/app-cash-flows.js"></script>

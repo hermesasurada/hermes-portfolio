@@ -107,8 +107,9 @@ function interestGroupUsesManualDefault(group = activeInterestGroup()) {
   return interestGroupIsFx(group) || interestGroupIsIndex(group);
 }
 
+// main: false = 사이드바, true = 목록 도구 줄, "add" = 종목 추가 팝업
 function setInterestStatus(message = "", error = false, main = false) {
-  const el = document.getElementById(main ? "interestMainStatus" : "interestStatus");
+  const el = document.getElementById(main === "add" ? "interestAddStatus" : main ? "interestMainStatus" : "interestStatus");
   if (!el) return;
   el.textContent = message;
   el.classList.toggle("error", error);
@@ -372,8 +373,10 @@ async function mutateInterestWatchlist(action, progressText, main = false) {
   try {
     applyInterestWatchlistPayload(await action());
     setInterestStatus("", false, main);
+    return true;
   } catch (err) {
     setInterestStatus(err.message || String(err), true, main);
+    return false;
   }
 }
 
@@ -462,14 +465,9 @@ function syncInterestBulkCount() {
   }
 }
 
-function renderInterestBulkModal() {
+function renderInterestBulkList() {
   const list = document.getElementById("interestBulkList");
-  const status = document.getElementById("interestBulkStatus");
   if (!list) return;
-  if (status) {
-    status.textContent = "";
-    status.classList.remove("error");
-  }
   const group = activeInterestGroup();
   const other = otherInterestGroup();
   if (!other) {
@@ -495,10 +493,14 @@ function renderInterestBulkModal() {
   syncInterestBulkCount();
 }
 
-function openInterestBulkModal() {
-  renderInterestBulkModal();
-  const modal = document.getElementById("interestBulkModal");
+// 종목 추가 팝업(2026-12-31): 도구 줄의 추가 칸이 바로 위 종목 검색 칸과 헷갈려 팝업으로 옮기고, '일괄' 팝업과 합쳤다.
+function openInterestAddModal() {
+  const modal = document.getElementById("interestAddModal");
   if (!modal) return;
+  document.getElementById("interestAddTitle").textContent = `종목 추가 · ${activeInterestGroup()?.name || ""}`;
+  document.getElementById("interestMainTicker").value = "";
+  setInterestStatus("", false, "add");
+  renderInterestBulkList();
   if (typeof modal.showModal === "function") modal.showModal();
   else modal.setAttribute("open", "");
 }
@@ -511,20 +513,18 @@ async function applyInterestBulkSelection() {
     .filter(Boolean);
   if (!tickers.length) return;
   const apply = document.getElementById("interestBulkApply");
-  const status = document.getElementById("interestBulkStatus");
   if (apply) apply.disabled = true;
   let payload = null;
   try {
     for (let index = 0; index < tickers.length; index += 1) {
-      if (status) status.textContent = `${index + 1}/${tickers.length} 추가 중...`;
+      setInterestStatus(`${index + 1}/${tickers.length} 추가 중...`, false, "add");
       payload = await apiAddInterestItem(group.id, tickers[index]);
     }
     if (payload) applyInterestWatchlistPayload(payload);
-    document.getElementById("interestBulkModal")?.close();
+    document.getElementById("interestAddModal")?.close();
     setInterestStatus(`${tickers.length}개 추가됨`, false, true);
   } catch (err) {
-    if (status) status.textContent = err.message || String(err);
-    status?.classList.add("error");
+    setInterestStatus(err.message || String(err), true, "add");
     loadInterestWatchlists().catch(() => {});
   } finally {
     if (apply) apply.disabled = false;
@@ -806,6 +806,7 @@ function renderInterestMainTable() {
     : baseRows.filter(row => interestSectorSelection.has(String(row.sector || "").trim()));
   const rows = applyInterestScreen(applyTagFilter(sectorRows.filter(row => matchesNameFilter(row))));
   sortInterestRows(rows, group);
+  renderActiveConditions();
   // lazy-load는 섹터 필터와 무관하게 그룹 전체(baseRows) 기준 — 필터 전환 시 재요청 방지
   const missingStats = baseRows.some(row => !statsData[row.ticker]
     || (!statsFetchedTickers.has(row.ticker) && hasMissingTechnicalStats(statsData[row.ticker])));
@@ -1084,33 +1085,38 @@ function bindInterestGroupActions(interestGroupsElement) {
 
 // 보고 있는 그룹에 종목 추가.
 function bindInterestItemForm() {
-  document.getElementById("interestMainItemForm")?.addEventListener("submit", event => {
+  document.getElementById("interestMainItemForm")?.addEventListener("submit", async event => {
     event.preventDefault();
     const input = document.getElementById("interestMainTicker");
     const ticker = resolveInterestTicker(input.value);
     const group = activeInterestGroup();
     if (group?.fixed) {
-      setInterestStatus("'기타'는 자동 분류 그룹이라 직접 추가할 수 없습니다.", true, true);
+      setInterestStatus("'기타'는 자동 분류 그룹이라 직접 추가할 수 없습니다.", true, "add");
       return;
     }
     if (group?.favorite) {
-      setInterestStatus(`'${group.name}'은 목록의 종목명 앞 별(☆)로 추가합니다.`, true, true);
+      setInterestStatus(`'${group.name}'은 목록의 종목명 앞 별(☆)로 추가합니다.`, true, "add");
       return;
     }
     if (!group || !ticker) {
-      setInterestStatus("가격수집 대상에서 종목을 정확히 선택하세요.", true, true);
+      setInterestStatus("가격수집 대상에서 종목을 정확히 선택하세요.", true, "add");
       return;
     }
-    mutateInterestWatchlist(() => apiAddInterestItem(group.id, ticker), "종목 추가 중...", true);
+    if (!await mutateInterestWatchlist(() => apiAddInterestItem(group.id, ticker), "종목 추가 중...", "add")) return;
+    // 이어서 더 넣을 수 있게 팝업은 연 채로 두고, 방금 넣은 종목은 아래 목록에서 뺀다
     input.value = "";
+    renderInterestBulkList();
+    setInterestStatus(`${findTickerMeta(ticker)?.name || ticker} 추가됨`, false, "add");
   });
 }
 
-// 여러 종목 한꺼번에 추가 팝업.
-function bindInterestBulkModal() {
-  document.getElementById("interestBulkOpen")?.addEventListener("click", openInterestBulkModal);
-  document.getElementById("interestBulkClose")?.addEventListener("click", () => {
-    document.getElementById("interestBulkModal")?.close();
+function bindInterestAddModal() {
+  document.getElementById("interestAddOpen")?.addEventListener("click", openInterestAddModal);
+  document.getElementById("interestAddClose")?.addEventListener("click", () => {
+    document.getElementById("interestAddModal")?.close();
+  });
+  document.getElementById("interestAddModal")?.addEventListener("click", event => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
   });
   document.getElementById("interestBulkSelectAll")?.addEventListener("change", event => {
     document.querySelectorAll("#interestBulkList input[type='checkbox']").forEach(input => {
@@ -1204,7 +1210,7 @@ function initInterestWatchlists() {
   bindInterestGroupReorder(interestGroupsElement);
   bindInterestGroupActions(interestGroupsElement);
   bindInterestItemForm();
-  bindInterestBulkModal();
+  bindInterestAddModal();
   bindFavoriteStars();
   bindInterestRowActions();
   bindInterestSortHeaders();
