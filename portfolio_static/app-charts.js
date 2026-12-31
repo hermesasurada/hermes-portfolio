@@ -619,6 +619,7 @@ async function reloadPerformanceChart({ skeleton = false } = {}) {
 
 async function openPerformanceChart() {
   rememberListScroll();
+  scheduleReturn = null;
   performanceChartOpen = true;
   syncSidebarTabs();
   discardHiddenListRowsForChart();
@@ -809,22 +810,24 @@ function closeChart(updateHash = true) {
   restoreListScroll();
 }
 
-// '목록' 버튼·브라우저 뒤로 가기로 차트에서 나올 때. 일정 팝업에서 들어온 차트면 보던 달·위치 그대로 팝업을 다시 연다
-// (2026-12-31). 탭 전환이나 태그로 목록에 갈 때는 closeChart를 바로 불러 되살리지 않는다.
-function returnToList(updateHash = true) {
+// '목록' 버튼으로 차트에서 나올 때. 일정 팝업에서 들어온 차트면 보던 달·위치 그대로 팝업을 다시 연다
+// (2026-12-31, 뒤로 가기는 syncChartRoute). 탭 전환이나 태그로 목록에 갈 때는 closeChart를 바로 불러 되살리지 않는다.
+function returnToList() {
   const back = scheduleReturn;
-  closeChart(updateHash);
+  closeChart();
   if (back) reopenScheduleModal(back);
 }
 
+// 뒤로·앞으로 가기. 일정을 열었던 화면(목록·성과·다른 종목 차트)으로 돌아온 때만 팝업을 다시 열고, 다른 곳으로 가면 버린다 —
+// 성과에서 연 일정이 성과를 지나 목록에서 뒤늦게 떴다(2026-12-31).
 function syncChartRoute() {
-  if (performanceChartFromHash()) {
-    openPerformanceChart();
-    return;
-  }
+  const back = scheduleReturn;
+  scheduleReturn = null;
   const ticker = chartTickerFromHash();
-  if (ticker) openChart(ticker);
-  else if (chartTicker || performanceChartOpen) returnToList(false);
+  if (performanceChartFromHash()) openPerformanceChart();
+  else if (ticker) openChart(ticker);
+  else if (chartTicker || performanceChartOpen) closeChart(false);
+  if (back && back.hash === location.hash) reopenScheduleModal(back);
 }
 
 // 파일 끝 로드 마커 — 파스 에러·태그 미닫힘 시 이 줄이 실행되지 않아 부트 검사에 걸린다

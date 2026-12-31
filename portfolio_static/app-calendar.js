@@ -21,7 +21,7 @@ const SCHEDULE_MARKETS = ["us", "jp", "kr", "other"];
 
 let schedulePayload = null;
 let scheduleLoadInFlight = null;
-let scheduleReturn = null;   // 일정에서 종목 차트로 넘어갈 때 보던 달·스크롤 — 목록으로 돌아오면 이 자리로 다시 연다
+let scheduleReturn = null;   // 일정에서 종목 차트로 넘어갈 때 연 화면(hash)·보던 달·스크롤 — 그 화면이나 목록으로 돌아오면 이 자리로 다시 연다
 let scheduleMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
 function scheduleStoredSet(key, allowed) {
@@ -375,7 +375,7 @@ function initScheduleModal() {
   document.getElementById("scheduleBody")?.addEventListener("click", event => {
     const ticker = event.target.closest?.("[data-chart-ticker]")?.dataset.chartTicker;
     if (!ticker) return;
-    const saved = { month: scheduleMonth, scrollTop: document.getElementById("scheduleBody").scrollTop };
+    const saved = { hash: location.hash, month: scheduleMonth, scrollTop: document.getElementById("scheduleBody").scrollTop };
     modal.close();
     history.pushState(null, "", chartHref(ticker));
     openChart(ticker);

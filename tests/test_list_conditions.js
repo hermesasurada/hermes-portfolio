@@ -46,6 +46,34 @@ assert.equal(run('activeListConditions().length'), 0);
 run('interestSortState.manual = false; interestSortState.key = "perf_ytd"; interestSortState.dir = 1');
 assert.deepEqual([...run('activeListConditions().map(c => c.label)')], ['수익률 YTD ↑']);
 
+// 계좌 화면의 '초기화'는 거기 보이는 조건만 푼다 — 관심목록 전용 설정과 저장값은 그대로
+run(`written = []; storageSet = (key, value) => written.push(key); interestModeActive = () => false; selectedCurrency = "USD"; currencyFilterValue = () => selectedCurrency;
+  sortState.detail = { key: "display_change_pct", dir: -1 }; interestAssetType = "etf"; interestSectorSelection.add("Industrials");
+  document.getElementById("interestHeldToggle").checked = true; interestScreenEnabled = true;`);
+assert.deepEqual([...run('activeListConditions().map(c => c.id)')], ['sort', 'currency']);
+run('clearListCondition("all")');
+assert.equal(run('activeListConditions().length'), 0);
+assert.deepEqual({ ...run('({ type: interestAssetType, sector: interestSectorSelection.size, held: interestHeldOnlyEnabled(), screen: interestScreenEnabled })') },
+  { type: 'etf', sector: 1, held: true, screen: true });
+assert.deepEqual([...run('written')], [run('detailStorage.currencyFilter')]);
+
+// 환율 그룹은 보유·태그·스크리닝 버튼이 없으니 다른 그룹에서 켜 둔 것으로 걸러지지도 않는다
+{
+  const c = h.loadScripts(h.createContext());
+  const table = h.element();
+  h.evaluate(c, 'document.getElementById("interestRows")').closest = () => table;
+  const go = code => h.evaluate(c, code);
+  go(`data = { accounts: [], members: [], tickers: [], fx: {} }; group = { id: 1, name: "환율", items: [{ ticker: "USDKRW", name: "달러", category: "fx" }, { ticker: "JPYKRW", name: "엔", category: "fx" }] };
+    activeInterestGroup = () => group; interestModeActive = () => true; loadStatsForRows = loadQuotesForRows = renderInterestFrame = renderInterestRowsWindow = resetInterestScrollIfListChanged = syncTableViewportRows = () => {}; syncTickerNameColumnWidth = () => 100;
+    document.getElementById("interestHeldToggle").checked = true; tagFilterSelection.add("미국전력"); interestScreenEnabled = true;
+    interestScreenConditions = [{ key: "rsi_day", op: "lte", value: 30 }];`);
+  assert.equal(go('interestBaseRows().length'), 2);
+  go('renderInterestMainTable()');
+  assert.equal(String(go('document.getElementById("rowCountValue").textContent')), '2');
+  go('group = { ...group, items: group.items.map(item => ({ ...item, category: "overseas" })) }; renderInterestMainTable()');
+  assert.equal(go('interestBaseRows().length'), 0, '다른 그룹에는 그대로 걸린다');
+}
+
 // ── 전광판 표시: 연장은 해당 종목이 있고 토글이 살아 있을 때만, 환율은 외화가 있을 때만
 run('isExtendedCandidateRow = row => Boolean(row.ext); usExtendedEnabled = () => true; fxAdjustedEnabled = () => false; document.getElementById("usExtendedToggle").disabled = false');
 assert.deepEqual([...run('heroBasisItems([{ currency: "USD", ext: true }]).map(i => i.text)')], ['연장 반영', '환율 제외']);
@@ -74,11 +102,22 @@ assert.equal(row.split('중국 허가 만료').length, 2, '사건 제목은 한 
 
 // ── 일정에서 연 차트는 '목록'으로 나오면 보던 달·위치로, 탭 전환(closeChart 직접 호출)이면 되살리지 않는다
 run('restoreChartControlsHome = syncDetailTabs = renderTable = () => {}');
-run('reopened = null; reopenScheduleModal = saved => { reopened = saved; }; scheduleReturn = { month: 1, scrollTop: 700 }; returnToList(false)');
+run('history.pushState = () => {}; location.hash = ""; reopened = null; reopenScheduleModal = saved => { reopened = saved; }; scheduleReturn = { hash: "", month: 1, scrollTop: 700 }; returnToList()');
 assert.equal(run('reopened.scrollTop'), 700);
 assert.equal(run('scheduleReturn'), null);
-run('reopened = null; scheduleReturn = { month: 1, scrollTop: 700 }; closeChart(false); returnToList(false)');
+run('reopened = null; scheduleReturn = { hash: "", month: 1, scrollTop: 700 }; closeChart(false); returnToList()');
 assert.equal(run('reopened'), null);
+// 뒤로 가기: 일정을 연 화면으로 돌아온 그때 복원하고, 그 뒤 화면에서는 뜨지 않는다. 다른 화면으로 가면 버린다.
+run('openPerformanceChart = () => { performanceChartOpen = true; chartTicker = null; }; openChart = ticker => { performanceChartOpen = false; chartTicker = ticker; }');
+for (const [origin, next] of [['#performance', ''], ['#chart=MU', '#performance'], ['', '#performance']]) {
+  ctx.__origin = origin; ctx.__next = next;
+  run('chartTicker = "AAPL"; performanceChartOpen = false; reopened = null; scheduleReturn = { hash: __origin, scrollTop: 5 }; location.hash = __origin; syncChartRoute()');
+  assert.equal(run('reopened?.scrollTop'), 5, `연 화면 '${origin}'에서 바로 복원`);
+  run('reopened = null; location.hash = __next; syncChartRoute()');
+  assert.equal(run('reopened'), null, `'${origin}' 다음 화면에서는 뜨지 않는다`);
+  run('chartTicker = "AAPL"; performanceChartOpen = false; scheduleReturn = { hash: __origin, scrollTop: 5 }; location.hash = __next; syncChartRoute(); location.hash = __origin; syncChartRoute()');
+  assert.equal(run('reopened'), null, '다른 화면으로 가면 버린다');
+}
 
 // ── 성과: 처음에는 계좌·고정환율·S&P 500만. 켜고 끈 것은 기억하고, 깨진 저장값은 무시한다
 assert.deepEqual({ ...run('performanceIndexes') }, { SP500: true, NIKKEI225: false, NASDAQ: false, KOSPI: false, BTC: false });

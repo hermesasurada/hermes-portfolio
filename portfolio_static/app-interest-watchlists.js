@@ -539,7 +539,8 @@ function interestBaseRows(options = {}) {
   // ignoreCurrency: 통화 선택지를 만들 때는 필터 자신을 빼야 목록이
   // 선택한 통화 하나로 쪼그라들지 않는다.
   const currencyFilter = (isFxGroup || options.ignoreCurrency) ? "all" : currencyFilterValue();
-  const held = interestHeldOnlyEnabled() ? heldTickerSet() : null;   // '보유종목만' 필터
+  // 환율 그룹은 보유·태그·스크리닝 버튼을 숨기므로 거르지도 않는다 — 다른 그룹에서 켠 필터가 풀 수도 없이 남아 목록이 비었다(2026-12-31).
+  const held = !isFxGroup && interestHeldOnlyEnabled() ? heldTickerSet() : null;
   return group.items
     .filter(item => !held || held.has(String(item.ticker).toUpperCase()))
     .map(item => {
@@ -804,7 +805,10 @@ function renderInterestMainTable() {
   const sectorRows = interestSectorSelection.size === 0
     ? baseRows
     : baseRows.filter(row => interestSectorSelection.has(String(row.sector || "").trim()));
-  const rows = applyInterestScreen(applyTagFilter(sectorRows.filter(row => matchesNameFilter(row))));
+  const namedRows = sectorRows.filter(row => matchesNameFilter(row));
+  const isFxGroup = interestGroupIsFx(group);
+  const screenConditions = isFxGroup ? [] : activeInterestScreenConditions();
+  const rows = applyInterestScreen(isFxGroup ? namedRows : applyTagFilter(namedRows), screenConditions);
   sortInterestRows(rows, group);
   renderActiveConditions();
   // lazy-load는 섹터 필터와 무관하게 그룹 전체(baseRows) 기준 — 필터 전환 시 재요청 방지
@@ -818,7 +822,7 @@ function renderInterestMainTable() {
   loadQuotesForRows(baseRows.filter(consensusCandidate).map(row => row.ticker), scheduleInterestMainTable);
   document.getElementById("tableTitle").textContent = group.name;
   // 스크리닝 중이면 '일치 / 전체'로 — 몇 종목이 걸러졌는지 보이게
-  document.getElementById("rowCountValue").textContent = activeInterestScreenConditions().length
+  document.getElementById("rowCountValue").textContent = screenConditions.length
     ? `${rows.length} / ${interestPreScreenRows.length}`
     : rows.length;
   const suppressIndexHighlight = interestGroupIsIndex(group);
@@ -835,7 +839,7 @@ function renderInterestMainTable() {
     renderInterestRowsWindow(true);
   } else {
     interestVirtual = null;
-    body.innerHTML = interestEmptyRow(activeInterestScreenConditions().length && interestPreScreenRows.length
+    body.innerHTML = interestEmptyRow(screenConditions.length && interestPreScreenRows.length
       ? (interestScreenStatsPending ? "지표 불러오는 중…" : "조건에 맞는 종목 없음")
       : nameFilterValue()
       ? "명칭 검색 결과가 없습니다."

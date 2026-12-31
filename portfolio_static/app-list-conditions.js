@@ -46,36 +46,35 @@ function renderActiveConditions() {
   if (host.innerHTML !== html) host.innerHTML = html;
 }
 
+// '초기화'(all)는 지금 화면에 칩으로 보이는 조건만 푼다 — 계좌 화면에서 눌렀는데 관심목록의 유형·섹터까지 지워졌다(2026-12-31).
 function clearListCondition(id, value) {
-  const all = id === "all";
-  if (all || id === "sort") {
+  (id === "all" ? activeListConditions() : [{ id, value }]).forEach(clearOneCondition);
+  syncFilterToggleControls();
+  render();
+}
+
+function clearOneCondition({ id, value }) {
+  if (id === "sort") {
     if (interestModeActive()) syncInterestDefaultSortForGroup();
     else sortState.detail = { key: "extended_change_pct", dir: -1 };
-  }
-  if (all) interestSectorSelection.clear();
-  else if (id === "sector") interestSectorSelection.delete(value);
-  if (all || id === "tag") {
-    if (all) tagFilterSelection.clear();
-    else tagFilterSelection.delete(value);
+  } else if (id === "sector") {
+    interestSectorSelection.delete(value);
+  } else if (id === "tag") {
+    tagFilterSelection.delete(value);
     saveTagFilterSelection();
-  }
-  if ((all || id === "held") && interestHeldOnlyEnabled()) {
+  } else if (id === "held") {
     document.getElementById("interestHeldToggle").checked = false;
     storageSet(detailStorage.interestHeldOnly, "false");
-  }
-  if (all || id === "currency") {
+  } else if (id === "currency") {
     selectedCurrency = "all";
     storageSet(detailStorage.currencyFilter, "all");
-  }
-  // 스크리닝은 조건을 지우지 않고 적용만 끈다(스크리닝 팝업의 '적용 해제'와 같다)
-  if ((all || id === "screen") && activeInterestScreenConditions().length) setInterestScreenEnabled(false);
-  if ((all || id === "asset") && interestAssetType !== "all") {
+  } else if (id === "screen") {
+    setInterestScreenEnabled(false);   // 조건은 지우지 않고 적용만 끈다(스크리닝 팝업의 '적용 해제'와 같다)
+  } else if (id === "asset") {
     interestAssetType = "all";
     storageSet(detailStorage.interestAssetType, "all");
     syncInterestAssetTypeControl();
   }
-  syncFilterToggleControls();
-  render();
 }
 
 // ── 버튼에서 펼치는 패널: 보기 설정(#viewSettingsPanel)과 종목 차트의 ⋯(#chartExtra, 좁은 화면만) ──

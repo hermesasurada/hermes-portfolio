@@ -85,9 +85,8 @@ function activeInterestScreenConditions() {
   return interestScreenEnabled ? interestScreenConditions.filter(condition => condition.enabled !== false) : [];
 }
 
-function applyInterestScreen(rows) {
+function applyInterestScreen(rows, active = activeInterestScreenConditions()) {
   interestPreScreenRows = rows;
-  const active = activeInterestScreenConditions();
   return active.length ? rows.filter(row => passesInterestScreen(row, active)) : rows;
 }
 
