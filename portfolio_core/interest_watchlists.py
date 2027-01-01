@@ -220,15 +220,23 @@ def watchlist_asset_types(migration: dict) -> dict:
     return types
 
 
+def _known_asset_types(conn, migration: dict) -> dict[str, str]:
+    """기존 그룹 분류 > 원천 ETF 확인 > 호출부의 이름 추정. 1615.T 등은 이름에 ETF가 없다."""
+    types = watchlist_asset_types(migration)
+    for row in conn.execute("SELECT ticker FROM tickers WHERE quote_type = 'ETF'"):
+        types.setdefault(row["ticker"], "etf")
+    return types
+
+
 def explicit_asset_types() -> dict[str, str]:
-    """관심목록의 개별주/ETF 구분(옛 '○○ ETF'·'○○ 개별주' 그룹 소속) — {ticker: 'etf'|'stock'}.
-    이름 추정(asset_class)보다 우선한다. 일본 ETF는 영문명에 'ETF'가 없어(Exchange Traded Fd) 이름으로는 개별주로 잡힌다."""
+    """구성종목 수집·차트에서도 관심목록과 같은 분류를 쓴다."""
     with connect() as conn:
         row = conn.execute("SELECT value FROM interest_watchlist_settings WHERE key = ?", (COUNTRY_MERGE_KEY,)).fetchone()
-    try:
-        return watchlist_asset_types(json.loads(row["value"]) if row else {})
-    except (TypeError, ValueError):
-        return {}
+        try:
+            migration = json.loads(row["value"]) if row else {}
+        except (TypeError, ValueError):
+            migration = {}
+        return _known_asset_types(conn, migration)
 
 
 def load_interest_watchlists() -> dict:
@@ -237,7 +245,7 @@ def load_interest_watchlists() -> dict:
         place_special_orphans(conn)
         migration = conn.execute("SELECT value FROM interest_watchlist_settings WHERE key = ?", (COUNTRY_MERGE_KEY,)).fetchone()
         migration = json.loads(migration["value"]) if migration else {}
-        asset_types = watchlist_asset_types(migration)
+        asset_types = _known_asset_types(conn, migration)
         groups = conn.execute(
             """
             SELECT id, name

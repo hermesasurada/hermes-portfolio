@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS tickers (
     next_earnings_date TEXT,
     earnings_updated_at TEXT,
     display_name TEXT,
-    sector TEXT
+    sector TEXT,
+    quote_type TEXT
 );
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

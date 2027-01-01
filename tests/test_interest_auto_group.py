@@ -1,4 +1,5 @@
 """새 종목 → 관심목록 자동 배정(2026-11-27 사용자 지시: 애매하면 기본('기타')으로 둔다)."""
+import json
 import sqlite3
 import sys
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from portfolio_core import db, watchlist
+from portfolio_core import db, etf_holdings, watchlist
 from portfolio_core.db import connect
 from portfolio_core.interest_auto_group import auto_assign_interest_groups, suggest_interest_group
 
@@ -38,6 +39,41 @@ class AutoGroupTests(unittest.TestCase):
     def suggest(self, **item):
         with connect() as conn:
             return suggest_interest_group(conn, item)
+
+    def test_new_etf_without_etf_token_is_visible_before_hydration(self):
+        with mock.patch.object(watchlist, "lookup_ticker", return_value={
+            "name": "NEXT FUNDS TOPIX Banks Exchange Traded Fund", "currency": "JPY",
+            "category": "overseas", "quote_type": "ETF",
+        }):
+            item = watchlist.upsert_ticker({"ticker": "1615.T"})
+        auto_assign_interest_groups([item])
+        groups = watchlist.load_interest_watchlists()["groups"]
+        japan = next(group for group in groups if group["name"] == "일본")
+        self.assertEqual(japan["items"][0]["asset_class"], "etf")
+        self.assertTrue(etf_holdings.etf_holdings_available("1615.T"))
+        self.assertIn("1615.T", [r["ticker"] for r in etf_holdings.load_etf_universe()["etfs"]])
+
+    def test_cached_etf_fills_missing_types_without_overriding_explicit_stock(self):
+        with connect() as conn:
+            db.ensure_stats_cache_table(conn)
+            conn.execute("INSERT INTO tickers (ticker, name, display_name) VALUES ('1615.T', 'Banks Fund', '일본 은행')")
+            conn.execute("INSERT INTO interest_watchlist_settings VALUES ('country_lists_merged_v1', ?)",
+                         (json.dumps({"asset_types": {"NVDA": "stock"}}),))
+            cached = json.dumps({"info": {"quoteType": "ETF"}})
+            conn.executemany(
+                "INSERT INTO ticker_stats_cache (ticker, version, fetched_ts, fetched_at, source, raw_json) "
+                "VALUES (?, 1, 0, '', 'yfinance', ?)",
+                [("1615.T", cached), ("NVDA", cached), ("CRWV", "invalid")],
+            )
+            db.backfill_quote_types(conn)
+            db.backfill_quote_types(conn)
+        groups = watchlist.load_interest_watchlists()["groups"]
+        types = {item["ticker"]: item["asset_class"] for g in groups for item in g["items"]}
+        self.assertEqual(types["1615.T"], "etf")
+        self.assertEqual(types["NVDA"], "stock")
+        self.assertEqual(types["CRWV"], "stock")
+        self.assertTrue(etf_holdings.etf_holdings_available("1615.T", "일본 은행"))
+        self.assertFalse(etf_holdings.etf_holdings_available("NVDA", "Something ETF"))
 
     def test_exchange_and_currency_rules(self):
         cases = {

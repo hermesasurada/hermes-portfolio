@@ -51,16 +51,17 @@ def upsert_ticker(item: dict) -> dict:
     with connect() as conn:
         conn.execute(
             """
-            INSERT INTO tickers (ticker, name, region, currency, added_date, category, display_name)
-            VALUES (?, ?, ?, ?, DATE('now'), ?, ?)
+            INSERT INTO tickers (ticker, name, region, currency, added_date, category, display_name, quote_type)
+            VALUES (?, ?, ?, ?, DATE('now'), ?, ?, ?)
             ON CONFLICT(ticker) DO UPDATE SET
                 name = COALESCE(NULLIF(excluded.name, ''), tickers.name),
                 region = COALESCE(NULLIF(excluded.region, ''), tickers.region),
                 currency = COALESCE(NULLIF(excluded.currency, ''), tickers.currency),
                 category = COALESCE(NULLIF(excluded.category, ''), tickers.category),
+                quote_type = COALESCE(NULLIF(excluded.quote_type, ''), tickers.quote_type),
                 display_name = COALESCE(NULLIF(tickers.display_name, ''), excluded.display_name)
             """,
-            (ticker, name, region, currency, category, disp),
+            (ticker, name, region, currency, category, disp, resolved.get("quote_type")),
         )
         conn.commit()
     return {"ticker": ticker, "name": name, "currency": currency, "category": category, "region": region,

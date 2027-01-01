@@ -37,6 +37,21 @@ def ensure_ticker_metadata_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tickers ADD COLUMN display_name TEXT")
     if "sector" not in columns:   # GICS 섹터(yfinance info.sector — 미국 개별주 위주)
         conn.execute("ALTER TABLE tickers ADD COLUMN sector TEXT")
+    if "quote_type" not in columns:
+        conn.execute("ALTER TABLE tickers ADD COLUMN quote_type TEXT")
+
+
+def backfill_quote_types(conn: sqlite3.Connection) -> None:
+    """기존 등록분의 원천 상품 유형을 복원한다. 목록·차트 요청마다 전체 원문을 파싱하지 않는다."""
+    conn.execute("""
+        UPDATE tickers AS t SET quote_type = s.kind
+        FROM (
+            SELECT ticker, CASE WHEN json_valid(raw_json)
+                THEN json_extract(raw_json, '$.info.quoteType') END AS kind
+            FROM ticker_stats_cache WHERE source = 'yfinance'
+        ) AS s
+        WHERE t.ticker = s.ticker AND t.quote_type IS NULL AND s.kind IN ('ETF', 'EQUITY')
+    """)
 
 
 def ensure_earnings_events_table(conn: sqlite3.Connection) -> None:
@@ -493,6 +508,7 @@ def initialize_schema() -> None:
         ensure_ticker_metadata_columns(conn)
         ensure_earnings_events_table(conn)
         ensure_stats_cache_table(conn)
+        backfill_quote_types(conn)
         ensure_technical_stats_cache_table(conn)
         ensure_transaction_columns(conn)
         ensure_dividend_tables(conn)

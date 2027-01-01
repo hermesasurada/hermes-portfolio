@@ -620,6 +620,9 @@ def fetch_fundamentals(conn: sqlite3.Connection, tickers: list[str], refresh_sta
                     # GICS 섹터는 정적 속성이라 tickers에 저장 (관심목록 섹터 컬럼·필터용)
                     store_ticker_sector(conn, ticker, str(info.get("sector") or "").strip())
                     store_ticker_name(conn, ticker, str(info_name or "").strip())
+                    if info.get("quoteType") in ("ETF", "EQUITY"):
+                        conn.execute("UPDATE tickers SET quote_type = ? WHERE ticker = ? AND quote_type IS NOT ?",
+                                     (info["quoteType"], ticker, info["quoteType"]))
         except Exception as exc:
             print(f"[stats] fundamentals failed for {ticker}: {exc}")
             if stale:
